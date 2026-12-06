@@ -187,6 +187,15 @@ pub fn portable_game_minecraft_dir() -> PathBuf {
     launcher_exe_dir().join(".minecraft")
 }
 
+/// Windows 官方启动器的标准游戏目录：`%APPDATA%\.minecraft`。
+#[cfg(target_os = "windows")]
+pub fn windows_standard_minecraft_dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(".minecraft"))
+}
+
 /// macOS 标准游戏目录：`~/Library/Application Support/minecraft`（与官方启动器一致）。
 #[cfg(target_os = "macos")]
 pub fn macos_standard_minecraft_dir() -> PathBuf {

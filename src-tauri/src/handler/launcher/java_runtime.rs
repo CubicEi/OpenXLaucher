@@ -84,9 +84,14 @@ pub(super) fn is_plausible_minecraft_version(version: &str) -> bool {
     VERSION_PATTERN
         .get_or_init(|| {
             Regex::new(
-                r"^(?:\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?|\d{2}w\d{2}[a-z]|\d{2,}(?:\.\d+)?(?:-snapshot(?:-\d+)?)?)$",
+                r"^(?:\d+\.\d+(?:\.\d+)?(?:-(?:pre|rc)\d+)?|\d{2}w\d{2}[a-z]|\d{2,}(?:\.\d+)?(?:-snapshot(?:-\d+)?)?|[abc]\d[\w.\-]*|rd-\d+|inf-[\w.\-]+|in-\d+)$",
             )
             .expect("valid Minecraft version regex")
         })
         .is_match(version)
+}
+
+/// 早期原版（classic / alpha / beta / infdev / 1.0–1.5）日志极简或走纯文本。
+pub(super) fn is_legacy_minecraft_version(version: &str) -> bool {
+    super::startup_detection::needs_startup_complete_fallback(version)
 }

@@ -31,6 +31,10 @@ use downloader::download_runtime_config::{
     set_download_worker_config,
 };
 use handler::custom_download::{cancel_custom_download, start_custom_download};
+use handler::custom_home::{
+    custom_home_default_local_path, custom_home_fetch_remote, custom_home_read_local,
+    minecraft_news_fetch,
+};
 use downloader::dwPatch::{cancel_download, download_patcher};
 use downloader::version_install::{
     cancel_version_install_session, check_java_for_mc_version, list_active_download_tasks,
@@ -257,6 +261,10 @@ pub fn run() {
             get_system_memory,
             optimize_memory_usage,
             open_external,
+            custom_home_read_local,
+            custom_home_default_local_path,
+            custom_home_fetch_remote,
+            minecraft_news_fetch,
             check_runtime_dependencies,
             write_runtime_log,
             read_file_base64,

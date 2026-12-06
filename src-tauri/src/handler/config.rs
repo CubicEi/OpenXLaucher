@@ -96,8 +96,6 @@ fn apply_macos_minecraft_path_policy(cfg: &mut LauncherPathsConfig) -> bool {
         cfg.minecraft_paths.insert(0, standard.clone());
     }
 
-    let _ = fs::create_dir_all(Path::new(&standard));
-
     before_selected != cfg.selected_minecraft_path
         || before_paths != cfg.minecraft_paths
         || before_default != cfg.default_minecraft_path
@@ -559,44 +557,195 @@ pub struct PortableFirstLaunchResult {
     pub recommended_memory_mb: u64,
     pub selected_java_path: String,
     pub selected_minecraft_path: String,
+    /// 需要用户选择游戏目录后再次调用（此时尚未写入 launcher.json）
+    pub needs_choice: bool,
+    /// "standard_or_portable"（Windows 首次）、"standard_or_custom"（其他平台首次）、
+    /// "missing_dir"（已配置的游戏目录不存在）
+    pub choice_kind: String,
+    pub standard_minecraft_path: String,
+    pub portable_minecraft_path: String,
+    /// `choice_kind == "missing_dir"` 时：已不存在的游戏目录
+    pub missing_minecraft_path: String,
 }
 
-/// 便携版首次启动：创建 exe 同目录 `.minecraft` 并设为 preferred、自动搜索 Java，写入 `OpenX/config/launcher.json`。
+/// `versions/<name>/` 下至少有一个同名 `.jar` + `.json` 的实例。
+fn has_valid_version_instance(mc_dir: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(mc_dir.join("versions")) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let dir = entry.path();
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
+            return false;
+        };
+        dir.join(format!("{name}.jar")).is_file() && dir.join(format!("{name}.json")).is_file()
+    })
+}
+
+enum FirstLaunchGameDirs {
+    Resolved {
+        paths: Vec<PathBuf>,
+        selected: PathBuf,
+    },
+    NeedsChoice,
+}
+
+fn create_game_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|e| format!("创建游戏目录 {} 失败: {}", path.display(), e))
+}
+
+#[cfg(target_os = "windows")]
+fn plan_first_launch_game_dirs(
+    choice: Option<&str>,
+    _custom_path: Option<&str>,
+) -> Result<FirstLaunchGameDirs, String> {
+    let portable = crate::app_paths::portable_game_minecraft_dir();
+    let standard = crate::app_paths::windows_standard_minecraft_dir()
+        .filter(|dir| has_valid_version_instance(dir));
+
+    if portable.is_dir() {
+        let mut paths = vec![portable.clone()];
+        paths.extend(standard);
+        return Ok(FirstLaunchGameDirs::Resolved { paths, selected: portable });
+    }
+
+    let Some(standard) = standard else {
+        create_game_dir(&portable)?;
+        return Ok(FirstLaunchGameDirs::Resolved {
+            paths: vec![portable.clone()],
+            selected: portable,
+        });
+    };
+
+    match choice {
+        Some("standard") => Ok(FirstLaunchGameDirs::Resolved {
+            paths: vec![standard.clone()],
+            selected: standard,
+        }),
+        Some("portable") => {
+            create_game_dir(&portable)?;
+            Ok(FirstLaunchGameDirs::Resolved {
+                paths: vec![portable.clone(), standard],
+                selected: portable,
+            })
+        }
+        _ => Ok(FirstLaunchGameDirs::NeedsChoice),
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn plan_first_launch_game_dirs(
+    choice: Option<&str>,
+    custom_path: Option<&str>,
+) -> Result<FirstLaunchGameDirs, String> {
+    let standard = PathBuf::from(default_minecraft_path());
+    if has_valid_version_instance(&standard) {
+        return Ok(FirstLaunchGameDirs::Resolved {
+            paths: vec![standard.clone()],
+            selected: standard,
+        });
+    }
+
+    match choice {
+        Some("standard") => {
+            create_game_dir(&standard)?;
+            Ok(FirstLaunchGameDirs::Resolved {
+                paths: vec![standard.clone()],
+                selected: standard,
+            })
+        }
+        Some("custom") => {
+            let custom = custom_path
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| "请选择自定义游戏目录".to_string())?;
+            create_game_dir(&custom)?;
+            Ok(FirstLaunchGameDirs::Resolved {
+                paths: vec![custom.clone()],
+                selected: custom,
+            })
+        }
+        _ => Ok(FirstLaunchGameDirs::NeedsChoice),
+    }
+}
+
+/// 首次启动：按平台规则确定游戏目录、自动搜索 Java，写入 `launcher.json`。
+///
+/// 需要用户选择目录时返回 `needs_choice`，前端带上 `choice`（及 `custom_path`）再次调用。
 #[tauri::command]
-pub async fn run_portable_first_launch_setup() -> Result<PortableFirstLaunchResult, String> {
+pub async fn run_portable_first_launch_setup(
+    choice: Option<String>,
+    custom_path: Option<String>,
+) -> Result<PortableFirstLaunchResult, String> {
     crate::app_paths::ensure_portable_dirs();
     let memory = super::system::get_system_memory();
 
+    #[cfg(target_os = "windows")]
+    let (choice_kind, standard_minecraft_path) = (
+        "standard_or_portable",
+        crate::app_paths::windows_standard_minecraft_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    );
+    #[cfg(not(target_os = "windows"))]
+    let (choice_kind, standard_minecraft_path) = ("standard_or_custom", default_minecraft_path());
+    let portable_minecraft_path = crate::app_paths::portable_game_minecraft_dir()
+        .to_string_lossy()
+        .into_owned();
+
     let config_path = launcher_config_path();
     if config_path.exists() {
-        let cfg = get_launcher_paths_config();
+        let mut cfg = get_launcher_paths_config();
+        let check =
+            check_selected_game_dir(&mut cfg, choice.as_deref(), custom_path.as_deref())?;
+        let missing_minecraft_path = match check {
+            StartupGameDirCheck::Present => String::new(),
+            StartupGameDirCheck::NeedsChoice { missing } => missing.to_string_lossy().into_owned(),
+        };
+        let needs_choice = !missing_minecraft_path.is_empty();
         return Ok(PortableFirstLaunchResult {
             executed: false,
             recommended_memory_mb: memory.recommended_mb,
             selected_java_path: cfg.selected_java_path,
-            selected_minecraft_path: cfg.selected_minecraft_path,
+            selected_minecraft_path: if needs_choice {
+                String::new()
+            } else {
+                cfg.selected_minecraft_path
+            },
+            needs_choice,
+            choice_kind: if needs_choice { "missing_dir" } else { choice_kind }.to_string(),
+            standard_minecraft_path,
+            portable_minecraft_path,
+            missing_minecraft_path,
         });
     }
 
+    let (paths, selected) =
+        match plan_first_launch_game_dirs(choice.as_deref(), custom_path.as_deref())? {
+            FirstLaunchGameDirs::Resolved { paths, selected } => (paths, selected),
+            FirstLaunchGameDirs::NeedsChoice => {
+                return Ok(PortableFirstLaunchResult {
+                    executed: false,
+                    recommended_memory_mb: memory.recommended_mb,
+                    selected_java_path: String::new(),
+                    selected_minecraft_path: String::new(),
+                    needs_choice: true,
+                    choice_kind: choice_kind.to_string(),
+                    standard_minecraft_path,
+                    portable_minecraft_path,
+                    missing_minecraft_path: String::new(),
+                });
+            }
+        };
+
     let mut cfg = LauncherPathsConfig::default();
-    #[cfg(target_os = "windows")]
-    {
-        let portable_mc = crate::app_paths::portable_game_minecraft_dir();
-        fs::create_dir_all(&portable_mc).map_err(|e| format!("创建 .minecraft 失败: {}", e))?;
-        let path = portable_mc.to_string_lossy().into_owned();
-        cfg.minecraft_paths = vec![path.clone()];
-        cfg.selected_minecraft_path = path;
-        cfg.default_minecraft_path = default_minecraft_path();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let standard = default_minecraft_path();
-        fs::create_dir_all(Path::new(&standard))
-            .map_err(|e| format!("创建游戏目录失败: {}", e))?;
-        cfg.minecraft_paths = vec![standard.clone()];
-        cfg.selected_minecraft_path = standard.clone();
-        cfg.default_minecraft_path = standard;
-    }
+    cfg.minecraft_paths = paths
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    cfg.selected_minecraft_path = selected.to_string_lossy().into_owned();
+    cfg.default_minecraft_path = default_minecraft_path();
 
     let installations = super::java_scanner::search_java_installations().await?;
     if let Some(best) = installations.first() {
@@ -619,13 +768,162 @@ pub async fn run_portable_first_launch_setup() -> Result<PortableFirstLaunchResu
     }
 
     save_launcher_paths_config(cfg.clone())?;
+    record_known_instances(&selected);
 
     Ok(PortableFirstLaunchResult {
         executed: true,
         recommended_memory_mb: memory.recommended_mb,
         selected_java_path: cfg.selected_java_path,
         selected_minecraft_path: cfg.selected_minecraft_path,
+        needs_choice: false,
+        choice_kind: choice_kind.to_string(),
+        standard_minecraft_path,
+        portable_minecraft_path,
+        missing_minecraft_path: String::new(),
     })
+}
+
+/// launcher.json 根键：上次启动时当前游戏目录中的实例名（用于识别被移动的 .minecraft）。
+const KNOWN_INSTANCES_KEY: &str = "game_dir_known_instances";
+
+/// `versions/<name>/<name>.json` 存在的实例目录名。
+fn list_instance_names(mc_dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(mc_dir.join("versions")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            let name = dir.file_name()?.to_str()?.to_string();
+            dir.join(format!("{name}.json")).is_file().then_some(name)
+        })
+        .collect()
+}
+
+fn read_known_instances() -> Vec<String> {
+    read_launcher_json_root()
+        .get(KNOWN_INSTANCES_KEY)
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn record_known_instances(mc_dir: &Path) {
+    let names = list_instance_names(mc_dir);
+    let mut root = read_launcher_json_root();
+    if let Some(map) = root.as_object_mut() {
+        if map.get(KNOWN_INSTANCES_KEY) == Some(&serde_json::json!(names)) {
+            return;
+        }
+        map.insert(KNOWN_INSTANCES_KEY.to_string(), serde_json::json!(names));
+        if let Err(e) = write_launcher_json_root(root) {
+            log::warn!("记录游戏目录实例列表失败: {}", e);
+        }
+    }
+}
+
+enum StartupGameDirCheck {
+    Present,
+    NeedsChoice { missing: PathBuf },
+}
+
+/// 用 `new_dir` 替换已失效的 `old_dir`（游戏目录列表中的同一位置）并设为当前目录。
+fn switch_selected_game_dir(
+    cfg: &mut LauncherPathsConfig,
+    old_dir: &Path,
+    new_dir: &Path,
+) -> Result<(), String> {
+    let old = old_dir.to_string_lossy().into_owned();
+    let new = new_dir.to_string_lossy().into_owned();
+    if cfg.minecraft_paths.contains(&new) {
+        cfg.minecraft_paths.retain(|p| p != &old);
+    } else if let Some(slot) = cfg.minecraft_paths.iter_mut().find(|p| **p == old) {
+        *slot = new.clone();
+    } else {
+        cfg.minecraft_paths.insert(0, new.clone());
+    }
+    cfg.selected_minecraft_path = new;
+    save_launcher_paths_config(cfg.clone())?;
+    record_known_instances(new_dir);
+    Ok(())
+}
+
+/// 每次启动：当前选中的游戏目录不存在时，尝试启动器目录下的 `.minecraft`
+/// （与上次记录的实例有重合才自动采用），否则询问用户是删除还是移动。
+fn check_selected_game_dir(
+    cfg: &mut LauncherPathsConfig,
+    choice: Option<&str>,
+    custom_path: Option<&str>,
+) -> Result<StartupGameDirCheck, String> {
+    let selected_str = cfg.selected_minecraft_path.trim().to_string();
+    if selected_str.is_empty() {
+        return Ok(StartupGameDirCheck::Present);
+    }
+    let selected = PathBuf::from(&selected_str);
+    if selected.is_dir() {
+        record_known_instances(&selected);
+        return Ok(StartupGameDirCheck::Present);
+    }
+
+    let portable = crate::app_paths::portable_game_minecraft_dir();
+    if portable.is_dir() && portable != selected {
+        let known = read_known_instances();
+        let overlaps = list_instance_names(&portable)
+            .iter()
+            .any(|name| known.contains(name));
+        if overlaps {
+            switch_selected_game_dir(cfg, &selected, &portable)?;
+            return Ok(StartupGameDirCheck::Present);
+        }
+    }
+
+    match choice {
+        Some("recreate") => {
+            create_game_dir(&selected)?;
+            record_known_instances(&selected);
+            Ok(StartupGameDirCheck::Present)
+        }
+        Some("relocate") => {
+            let moved = custom_path
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+                .ok_or_else(|| "请选择移动后的 .minecraft 文件夹".to_string())?;
+            if !moved.is_dir() {
+                return Err(format!("文件夹不存在: {}", moved.display()));
+            }
+            switch_selected_game_dir(cfg, &selected, &moved)?;
+            Ok(StartupGameDirCheck::Present)
+        }
+        _ => Ok(StartupGameDirCheck::NeedsChoice { missing: selected }),
+    }
+}
+
+#[cfg(test)]
+mod first_launch_tests {
+    use super::has_valid_version_instance;
+
+    #[test]
+    fn valid_instance_requires_matching_jar_and_json() {
+        let root = std::env::temp_dir().join(format!("openx-first-launch-{}", std::process::id()));
+        let version_dir = root.join("versions").join("1.20.1");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        assert!(!has_valid_version_instance(&root));
+
+        std::fs::write(version_dir.join("1.20.1.json"), "{}").unwrap();
+        assert!(!has_valid_version_instance(&root));
+
+        std::fs::write(version_dir.join("1.20.1.jar"), "").unwrap();
+        assert!(has_valid_version_instance(&root));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 fn read_launcher_json_root() -> serde_json::Value {

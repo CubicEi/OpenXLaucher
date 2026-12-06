@@ -457,7 +457,14 @@ fn detect_loader_from_name(name: &str) -> &'static str {
 /// - "1.21.1-OptiFine_HD_U_I7_pre1" -> "1.21.1"
 /// - "26.3-snapshot-5" -> "26.3"
 /// - "25w42a" -> "25w42a"
+/// - "b1.8" / "a1.2.6" / "c0.30_01c" / "inf-20100618" / "rd-132211" 保持前缀
 fn extract_minecraft_version(name: &str) -> String {
+    // 模式 0：早期官方版本 ID（alpha/beta/classic/infdev/pre-classic）。
+    // 必须在「中间找 1.x」之前处理，否则 b1.8 / a1.2.6 会被剥成 1.8 / 1.2.6。
+    if let Some(legacy) = extract_legacy_mojang_version_id(name) {
+        return legacy;
+    }
+
     // 模式 1：快照版本格式，如 25w42a, 24w12a
     let snapshot_re = regex::Regex::new(r"^\d{2}w\d{2}[a-z]$").unwrap();
     if snapshot_re.is_match(name) {
@@ -507,6 +514,30 @@ fn extract_minecraft_version(name: &str) -> String {
     name.to_string()
 }
 
+/// 识别 Mojang 早期客户端版本 ID（保留 a/b/c/rd/inf 前缀）。
+fn is_legacy_mojang_version_id(name: &str) -> bool {
+    extract_legacy_mojang_version_id(name).as_deref() == Some(name)
+}
+
+/// 从名称中提取早期官方版本 ID；无匹配则返回 None。
+fn extract_legacy_mojang_version_id(name: &str) -> Option<String> {
+    // b1.8 / b1.9-pre1 / a1.2.3_01 / c0.30_01c / rd-132211 / inf-20100618
+    // 不使用 lookaround（regex crate 默认不支持）；若带加载器后缀则截到加载器标记之前。
+    let lower = name.to_ascii_lowercase();
+    let cut = ["-forge", "-fabric", "-quilt", "-neoforge", "-optifine", "-liteloader", "_forge", "_fabric"]
+        .iter()
+        .filter_map(|marker| lower.find(marker))
+        .min()
+        .unwrap_or(name.len());
+    let candidate = &name[..cut];
+    let re = regex::Regex::new(r"^(?:[abc]\d[\w.\-]*|rd-\d+|inf-[\w.\-]+|in-\d+)$").ok()?;
+    if re.is_match(candidate) {
+        Some(candidate.to_string())
+    } else {
+        None
+    }
+}
+
 /// 判断目录名本身是否是可识别的 Minecraft 版本标识。
 ///
 /// assetIndex.id 是资源索引代号（例如 32），不是 Minecraft 版本；只有目录名
@@ -517,7 +548,9 @@ fn version_from_instance_name(name: &str) -> Option<String> {
     // 新的快照格式，如 26, 26.3, 26.3-snapshot-5
     let new_snapshot = regex::Regex::new(r"^\d+(\.\d+)?(?:-snapshot)?$").ok()?;
 
-    if release.is_match(name) {
+    if is_legacy_mojang_version_id(name) {
+        Some(name.to_string())
+    } else if release.is_match(name) {
         Some(extract_minecraft_version(name))
     } else if weekly_snapshot.is_match(name) {
         Some(name.to_string())
@@ -1303,4 +1336,47 @@ pub async fn vm_clear_version_cache(
         removed += 1;
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_minecraft_version, version_from_instance_name};
+
+    #[test]
+    fn keeps_alpha_beta_classic_prefixes() {
+        assert_eq!(extract_minecraft_version("b1.8"), "b1.8");
+        assert_eq!(extract_minecraft_version("b1.8.1"), "b1.8.1");
+        assert_eq!(extract_minecraft_version("a1.2.6"), "a1.2.6");
+        assert_eq!(extract_minecraft_version("a1.2.3_01"), "a1.2.3_01");
+        assert_eq!(extract_minecraft_version("c0.30_01c"), "c0.30_01c");
+        assert_eq!(extract_minecraft_version("c3.0"), "c3.0");
+        assert_eq!(extract_minecraft_version("inf-20100618"), "inf-20100618");
+        assert_eq!(extract_minecraft_version("rd-132211"), "rd-132211");
+    }
+
+    #[test]
+    fn still_extracts_modern_and_loader_names() {
+        assert_eq!(extract_minecraft_version("1.21.1"), "1.21.1");
+        assert_eq!(
+            extract_minecraft_version("fabric-loader-0.15.0-1.21.1"),
+            "1.21.1"
+        );
+        assert_eq!(extract_minecraft_version("25w42a"), "25w42a");
+    }
+
+    #[test]
+    fn version_from_instance_name_accepts_legacy_ids() {
+        assert_eq!(
+            version_from_instance_name("b1.8").as_deref(),
+            Some("b1.8")
+        );
+        assert_eq!(
+            version_from_instance_name("a1.2.6").as_deref(),
+            Some("a1.2.6")
+        );
+        assert_eq!(
+            version_from_instance_name("inf-20100618").as_deref(),
+            Some("inf-20100618")
+        );
+    }
 }

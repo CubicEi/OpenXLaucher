@@ -9,7 +9,37 @@ export interface ParsedVersion {
   loaderVersion: string;
 }
 
+function extractLegacyMojangVersionId(name: string): string | null {
+  // b1.8 / a1.2.6 / c0.30_01c / rd-132211 / inf-20100618 — 保留前缀，避免被剥成 1.8
+  const lower = name.toLowerCase();
+  const markers = [
+    "-forge",
+    "-fabric",
+    "-quilt",
+    "-neoforge",
+    "-optifine",
+    "-liteloader",
+    "_forge",
+    "_fabric",
+  ];
+  let cut = name.length;
+  for (const marker of markers) {
+    const idx = lower.indexOf(marker);
+    if (idx >= 0 && idx < cut) cut = idx;
+  }
+  const candidate = name.slice(0, cut);
+  if (/^(?:[abc]\d[\w.\-]*|rd-\d+|inf-[\w.\-]+|in-\d+)$/.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
 export function extractMinecraftVersion(name: string): string {
+  const legacyId = extractLegacyMojangVersionId(name);
+  if (legacyId) {
+    return legacyId;
+  }
+
   const snapshotRe = /^\d{2}w\d{2}[a-z]$/;
   if (snapshotRe.test(name)) {
     return name;

@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowDown,
   ArrowRight,
   Boxes,
   Loader2,
@@ -14,6 +16,7 @@ import {
 import { HOME_QUICK_ACCESS_ACTIONS } from "@/constants";
 import { SkinViewer3D } from "@/components/accounts/skin-viewer-3d";
 import { useAccountContext } from "@/components/accounts/account-provider";
+import { HomeSecondPage } from "@/components/custom-home/home-second-page";
 import { LaunchStatusBadge } from "@/components/launch/launch-status-badge";
 import { useLaunchContext } from "@/components/launch/launch-provider";
 import {
@@ -37,6 +40,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useHomePageSnap } from "@/hooks/use-home-page-snap";
 import { useInstancePath } from "@/hooks/use-instance-path";
 import type { Account } from "@/types";
 import {
@@ -124,222 +128,245 @@ export default function Home() {
     navigateWithMainTransition(router, SELECT_VERSION_PATH);
   };
 
+  const homeSnapRef = useRef<HTMLDivElement>(null);
+  useHomePageSnap(homeSnapRef);
+
   return (
-    <div className="h-full overflow-y-auto">
-      <PageEnter
-        stagger
-        className={`mx-auto flex min-h-full max-w-[1600px] flex-col p-4 md:p-5 ${
-          homeMode === "simple" ? "gap-0" : "gap-4"
-        }`}
-      >
-        {homeMode === "full" && (
-          <PageEnterItem>
-          <header className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-primary">OpenXLauncher</p>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight">
-                {t("home.welcomeBack")}{selectedProfile?.name ?? t("home.adventurer")}
-              </h1>
-            </div>
-            <LaunchStatusBadge status={status} className="mt-1" />
-          </header>
-          </PageEnterItem>
-        )}
-
-        {homeMode === "simple" ? (
-          <>
-            <PageEnterItem className="flex flex-col items-start text-left">
-              <p className="text-xs font-medium text-primary">OpenXLauncher</p>
-              <h1 className="mt-1 text-xl font-semibold tracking-tight">
-                {t("home.welcomeBack")}
-                {selectedProfile?.name ?? t("home.adventurer")}
-              </h1>
-              <h2 className="mt-4 max-w-full truncate text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">
-                {instanceLoading ? (
-                  <span className="inline-flex items-center justify-start gap-2 text-3xl sm:text-4xl md:text-5xl">
-                    <Loader2 className="size-6 shrink-0 animate-spin" />
-                    {t("home.loadingVersion")}
-                  </span>
-                ) : (
-                  simpleVersionTitle
-                )}
-              </h2>
-            </PageEnterItem>
-
-            <PageEnterItem className="mt-auto flex flex-col items-end gap-2 pt-8">
-              <div className="flex w-full max-w-xs flex-col items-stretch gap-2 sm:max-w-sm">
-                {isLaunchActive || canLaunch ? (
-                  <Button
-                    size="lg"
-                    className="gap-2"
-                    disabled={!configLoaded}
-                    onClick={() => void handlePrimaryAction()}
-                  >
-                    {isLaunchActive ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Play className="size-4" />
-                    )}
-                    {simplePrimaryActionLabel}
-                  </Button>
-                ) : null}
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9 min-h-9 flex-1"
-                    onClick={openSelectVersionPage}
-                  >
-                    {t("home.selectInstance")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9 min-h-9 flex-1"
-                    onClick={openProfilesPage}
-                  >
-                    {t("home.manageAccounts")}
-                  </Button>
-                </div>
+    <div
+      ref={homeSnapRef}
+      className="home-page-snap h-full overflow-y-auto overscroll-y-contain"
+    >
+      <div className="relative flex min-h-full snap-start snap-always flex-col">
+        <PageEnter
+          stagger
+          className={`mx-auto flex min-h-full w-full max-w-[1600px] flex-1 flex-col p-4 md:p-5 ${
+            homeMode === "simple" ? "gap-0" : "gap-4"
+          }`}
+        >
+          {homeMode === "full" && (
+            <PageEnterItem>
+            <header className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-medium text-primary">OpenXLauncher</p>
+                <h1 className="mt-1 text-xl font-semibold tracking-tight">
+                  {t("home.welcomeBack")}{selectedProfile?.name ?? t("home.adventurer")}
+                </h1>
               </div>
+              <LaunchStatusBadge status={status} className="mt-1" />
+            </header>
             </PageEnterItem>
-          </>
-        ) : (
-          <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_320px] items-start gap-4">
-            <section className="flex min-w-0 flex-col gap-4">
-              <PageEnterItem>
-                <Card className="relative min-h-[280px] overflow-hidden border-primary/20 bg-gradient-to-br from-primary/12 via-card to-card shadow-sm">
-                    <div className="pointer-events-none absolute -right-12 -top-16 size-52 rounded-full bg-primary/10 blur-3xl" />
-                    <CardContent className="relative flex h-full min-h-[280px] flex-col p-5 sm:p-6">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="mb-3 flex flex-wrap items-center gap-2">
-                            {instanceLoading ? (
-                              <Badge variant="outline" className="gap-1.5">
-                                <Loader2 className="size-3 animate-spin" />
-                                {t("home.loadingVersion")}
-                              </Badge>
-                            ) : (
-                              <Badge variant="outline">
-                                {selectedInstance
-                                  ? t("home.currentInstance")
-                                  : hasSelectedVersion
-                                    ? t("home.noInstanceSelected")
-                                    : t("launch.noVersionSelected")}
-                              </Badge>
-                            )}
-                            <Badge variant="outline" className="text-muted-foreground">
-                              {loaderName}
-                            </Badge>
-                          </div>
-                          <h2 className="truncate text-2xl font-semibold tracking-tight">
-                            {selectedInstance?.name || displayInstanceName}
-                          </h2>
-                          <p className="mt-2 text-sm text-muted-foreground">
-                            {selectedInstance ? (
-                              <>
-                                Minecraft {selectedInstance.minecraft_version} · {t("home.modsCountModsInstalled", { modsCount: selectedInstance.mods_count })}
-                              </>
-                            ) : (
-                              <>
-                                Minecraft {displayMcVersion}
-                              </>
-                            )}
-                          </p>
-                        </div>
-                        <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-                          <Boxes className="size-5" />
-                        </div>
-                      </div>
+          )}
 
-                      <div className="mt-auto mb-8">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {isLaunchActive || canLaunch ? (
-                            <Button
-                              size="lg"
-                              className="gap-2"
-                              disabled={!configLoaded}
-                              onClick={() => void handlePrimaryAction()}
-                            >
-                              {isLaunchActive ? (
-                                <Loader2 className="size-4 animate-spin" />
+          {homeMode === "simple" ? (
+            <>
+              <PageEnterItem className="flex flex-col items-start text-left">
+                <p className="text-xs font-medium text-primary">OpenXLauncher</p>
+                <h1 className="mt-1 text-xl font-semibold tracking-tight">
+                  {t("home.welcomeBack")}
+                  {selectedProfile?.name ?? t("home.adventurer")}
+                </h1>
+                <h2 className="mt-4 max-w-full truncate text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">
+                  {instanceLoading ? (
+                    <span className="inline-flex items-center justify-start gap-2 text-3xl sm:text-4xl md:text-5xl">
+                      <Loader2 className="size-6 shrink-0 animate-spin" />
+                      {t("home.loadingVersion")}
+                    </span>
+                  ) : (
+                    simpleVersionTitle
+                  )}
+                </h2>
+              </PageEnterItem>
+
+              <PageEnterItem className="mt-auto flex flex-col items-end gap-2 pt-8">
+                <div className="flex w-full max-w-xs flex-col items-stretch gap-2 sm:max-w-sm">
+                  {isLaunchActive || canLaunch ? (
+                    <Button
+                      size="lg"
+                      className="gap-2"
+                      disabled={!configLoaded}
+                      onClick={() => void handlePrimaryAction()}
+                    >
+                      {isLaunchActive ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <Play className="size-4" />
+                      )}
+                      {simplePrimaryActionLabel}
+                    </Button>
+                  ) : null}
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 min-h-9 flex-1"
+                      onClick={openSelectVersionPage}
+                    >
+                      {t("home.selectInstance")}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-9 min-h-9 flex-1"
+                      onClick={openProfilesPage}
+                    >
+                      {t("home.manageAccounts")}
+                    </Button>
+                  </div>
+                </div>
+              </PageEnterItem>
+            </>
+          ) : (
+            <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_320px] items-start gap-4">
+              <section className="flex min-w-0 flex-col gap-4">
+                <PageEnterItem>
+                  <Card className="relative min-h-[280px] overflow-hidden border-primary/20 bg-gradient-to-br from-primary/12 via-card to-card shadow-sm">
+                      <div className="pointer-events-none absolute -right-12 -top-16 size-52 rounded-full bg-primary/10 blur-3xl" />
+                      <CardContent className="relative flex h-full min-h-[280px] flex-col p-5 sm:p-6">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="mb-3 flex flex-wrap items-center gap-2">
+                              {instanceLoading ? (
+                                <Badge variant="outline" className="gap-1.5">
+                                  <Loader2 className="size-3 animate-spin" />
+                                  {t("home.loadingVersion")}
+                                </Badge>
                               ) : (
-                                <Play className="size-4" />
+                                <Badge variant="outline">
+                                  {selectedInstance
+                                    ? t("home.currentInstance")
+                                    : hasSelectedVersion
+                                      ? t("home.noInstanceSelected")
+                                      : t("launch.noVersionSelected")}
+                                </Badge>
                               )}
-                              {primaryActionLabel}
-                            </Button>
-                          ) : null}
-                          <div className="order-3 w-full sm:order-none sm:min-w-0 sm:w-auto sm:flex-1">
-                            <VersionSelectorDialog compact />
+                              <Badge variant="outline" className="text-muted-foreground">
+                                {loaderName}
+                              </Badge>
+                            </div>
+                            <h2 className="truncate text-2xl font-semibold tracking-tight">
+                              {selectedInstance?.name || displayInstanceName}
+                            </h2>
+                            <p className="mt-2 text-sm text-muted-foreground">
+                              {selectedInstance ? (
+                                <>
+                                  Minecraft {selectedInstance.minecraft_version} · {t("home.modsCountModsInstalled", { modsCount: selectedInstance.mods_count })}
+                                </>
+                              ) : (
+                                <>
+                                  Minecraft {displayMcVersion}
+                                </>
+                              )}
+                            </p>
                           </div>
-                          <Button variant="outline" size="lg" asChild>
-                            <Link href="/launch" className="gap-2">
-                              {t("home.viewLaunchDetails")}
-                              <ArrowRight className="size-4" />
-                            </Link>
-                          </Button>
+                          <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
+                            <Boxes className="size-5" />
+                          </div>
                         </div>
-                      </div>
+
+                        <div className="mt-auto mb-8">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isLaunchActive || canLaunch ? (
+                              <Button
+                                size="lg"
+                                className="gap-2"
+                                disabled={!configLoaded}
+                                onClick={() => void handlePrimaryAction()}
+                              >
+                                {isLaunchActive ? (
+                                  <Loader2 className="size-4 animate-spin" />
+                                ) : (
+                                  <Play className="size-4" />
+                                )}
+                                {primaryActionLabel}
+                              </Button>
+                            ) : null}
+                            <div className="order-3 w-full sm:order-none sm:min-w-0 sm:w-auto sm:flex-1">
+                              <VersionSelectorDialog compact />
+                            </div>
+                            <Button variant="outline" size="lg" asChild>
+                              <Link href="/launch" className="gap-2">
+                                {t("home.viewLaunchDetails")}
+                                <ArrowRight className="size-4" />
+                              </Link>
+                            </Button>
+                          </div>
+                        </div>
+                      </CardContent>
+                  </Card>
+                </PageEnterItem>
+
+                <PageEnterItem>
+                <Card size="sm" className="shadow-sm">
+                  <CardHeader className="pb-1">
+                    <CardTitle>{t("home.quickAccess")}</CardTitle>
+                    <CardDescription>{t("home.accessCommonFeaturesWithoutNavigatingMultipleMenus")}</CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(200px,100%),1fr))]">
+                      {HOME_QUICK_ACCESS_ACTIONS.map(({ href, titleKey, descriptionKey, icon: Icon, iconClassName }) => (
+                        <Link
+                          key={href}
+                          href={href}
+                          onPointerDown={onInAppLinkPointerDown}
+                          onClick={createInAppLinkHandler(router, href)}
+                          className="group flex min-w-0 items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${iconClassName}`}>
+                            <Icon className="size-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-medium">{t(titleKey)}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{t(descriptionKey)}</span>
+                          </span>
+                          <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                        </Link>
+                      ))}
+                    </div>
+                  </CardContent>
+                </Card>
+                </PageEnterItem>
+              </section>
+
+              <PageEnterItem className="sticky top-0 w-[320px] shrink-0">
+                <Card className="overflow-hidden border shadow-sm">
+                  <CardHeader className="pb-2">
+                    <CardTitle>{t("home.accountsAndCharacters")}</CardTitle>
+                    <CardDescription>{t("home.chooseAPlayerAndManageSkinsAndCapes")}</CardDescription>
+                  </CardHeader>
+                  <CardContent className="flex min-h-[270px] items-center justify-center pt-0">
+                    <SkinPreviewLarge profile={selectedProfile} />
+                  </CardContent>
+
+                  <div className="border-t border-border">
+                    <CardContent className="py-4">
+                      <HomeAccountSummary
+                        selectedProfile={selectedProfile}
+                        profileStatus={profileStatus}
+                        onManageProfiles={openProfilesPage}
+                      />
                     </CardContent>
+                  </div>
                 </Card>
               </PageEnterItem>
+            </div>
+          )}
+        </PageEnter>
 
-              <PageEnterItem>
-              <Card size="sm" className="shadow-sm">
-                <CardHeader className="pb-1">
-                  <CardTitle>{t("home.quickAccess")}</CardTitle>
-                  <CardDescription>{t("home.accessCommonFeaturesWithoutNavigatingMultipleMenus")}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(200px,100%),1fr))]">
-                    {HOME_QUICK_ACCESS_ACTIONS.map(({ href, titleKey, descriptionKey, icon: Icon, iconClassName }) => (
-                      <Link
-                        key={href}
-                        href={href}
-                        onPointerDown={onInAppLinkPointerDown}
-                        onClick={createInAppLinkHandler(router, href)}
-                        className="group flex min-w-0 items-center gap-3 rounded-xl border border-transparent p-3 transition-colors hover:border-border hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${iconClassName}`}>
-                          <Icon className="size-4" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-medium">{t(titleKey)}</span>
-                          <span className="block truncate text-xs text-muted-foreground">{t(descriptionKey)}</span>
-                        </span>
-                        <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
-                      </Link>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-              </PageEnterItem>
-            </section>
-
-            <PageEnterItem className="sticky top-0 w-[320px] shrink-0">
-              <Card className="overflow-hidden border shadow-sm">
-                <CardHeader className="pb-2">
-                  <CardTitle>{t("home.accountsAndCharacters")}</CardTitle>
-                  <CardDescription>{t("home.chooseAPlayerAndManageSkinsAndCapes")}</CardDescription>
-                </CardHeader>
-                <CardContent className="flex min-h-[270px] items-center justify-center pt-0">
-                  <SkinPreviewLarge profile={selectedProfile} />
-                </CardContent>
-
-                <div className="border-t border-border">
-                  <CardContent className="py-4">
-                    <HomeAccountSummary
-                      selectedProfile={selectedProfile}
-                      profileStatus={profileStatus}
-                      onManageProfiles={openProfilesPage}
-                    />
-                  </CardContent>
-                </div>
-              </Card>
-            </PageEnterItem>
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+          <div className="flex items-center gap-1.5 rounded-full bg-background/70 px-2.5 py-1 text-[11px] text-muted-foreground shadow-sm backdrop-blur">
+            <ArrowDown className="size-3 animate-bounce" />
+            {t("home.customHome.scrollHint")}
           </div>
-        )}
-      </PageEnter>
+        </div>
+      </div>
+
+      {/* Non-snap spacer: more travel between home and news, firmer mandatory stops */}
+      <div
+        className="pointer-events-none h-[min(22vh,11rem)] shrink-0 snap-none"
+        aria-hidden="true"
+      />
+
+      <HomeSecondPage className="w-full snap-start snap-always scroll-mt-0" />
     </div>
   );
 }

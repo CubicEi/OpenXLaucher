@@ -76,6 +76,38 @@ const DEFAULT_LAUNCH_CONFIG: LaunchConfig = {
 
 const MAX_LOG_ENTRIES = 500;
 
+/** 首次启动时需由用户决定的游戏目录（开箱弹窗中展示） */
+export interface GameDirChoicePrompt {
+  /**
+   * 首次启动 — Windows：标准目录 / 便携目录；其他平台：标准目录 / 自定义目录。
+   * missing_dir — 已配置的游戏目录不存在：删除（重建）/ 移动（重新定位）。
+   */
+  kind: "standard_or_portable" | "standard_or_custom" | "missing_dir";
+  standardPath: string;
+  portablePath: string;
+  missingPath: string;
+  error: string | null;
+}
+
+export type GameDirChoice =
+  | { choice: "standard" }
+  | { choice: "portable" }
+  | { choice: "custom"; customPath: string }
+  | { choice: "recreate" }
+  | { choice: "relocate"; customPath: string };
+
+type FirstLaunchSetupResult = {
+  executed: boolean;
+  recommended_memory_mb: number;
+  selected_java_path: string;
+  selected_minecraft_path: string;
+  needs_choice: boolean;
+  choice_kind: GameDirChoicePrompt["kind"];
+  standard_minecraft_path: string;
+  portable_minecraft_path: string;
+  missing_minecraft_path: string;
+};
+
 interface LaunchContextValue {
   config: LaunchConfig;
   updateConfig: (patch: Partial<LaunchConfig>) => void;
@@ -92,6 +124,8 @@ interface LaunchContextValue {
   lastCommandArgs: string | null;
   lastLaunchTime: string | null;
   configLoaded: boolean;
+  gameDirChoicePrompt: GameDirChoicePrompt | null;
+  submitGameDirChoice: (choice: GameDirChoice) => void;
   progress: LaunchProgress | null;
   launchStartedAt: number | null;
   launchEndedAt: number | null;
@@ -169,6 +203,15 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
   const fullyStartedPidsRef = useRef<Set<number>>(new Set());
   const instancesRef = useRef<RunningLaunchInstance[]>([]);
   const selectedLogPidRef = useRef<number | null>(null);
+  const [gameDirChoicePrompt, setGameDirChoicePrompt] =
+    useState<GameDirChoicePrompt | null>(null);
+  const gameDirChoiceResolverRef = useRef<((choice: GameDirChoice) => void) | null>(null);
+
+  const submitGameDirChoice = useCallback((choice: GameDirChoice) => {
+    const resolve = gameDirChoiceResolverRef.current;
+    gameDirChoiceResolverRef.current = null;
+    resolve?.(choice);
+  }, []);
 
   const syncLaunchInFlight = useCallback((active: boolean) => {
     launchInFlightRef.current = active;
@@ -224,12 +267,35 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       try {
-        const setup = await invoke<{
-          executed: boolean;
-          recommended_memory_mb: number;
-          selected_java_path: string;
-          selected_minecraft_path: string;
-        }>("run_portable_first_launch_setup");
+        let setup = await invoke<FirstLaunchSetupResult>("run_portable_first_launch_setup", {
+          choice: null,
+          customPath: null,
+        });
+        let choiceError: string | null = null;
+        while (setup.needs_choice) {
+          const prompt: GameDirChoicePrompt = {
+            kind: setup.choice_kind,
+            standardPath: setup.standard_minecraft_path,
+            portablePath: setup.portable_minecraft_path,
+            missingPath: setup.missing_minecraft_path,
+            error: choiceError,
+          };
+          const picked = await new Promise<GameDirChoice>((resolve) => {
+            gameDirChoiceResolverRef.current = resolve;
+            setGameDirChoicePrompt(prompt);
+          });
+          if (cancelled) return;
+          try {
+            setup = await invoke<FirstLaunchSetupResult>("run_portable_first_launch_setup", {
+              choice: picked.choice,
+              customPath: "customPath" in picked ? picked.customPath : null,
+            });
+            choiceError = null;
+          } catch (choiceErr) {
+            choiceError = String(choiceErr);
+          }
+        }
+        setGameDirChoicePrompt(null);
 
         const pathsCfg = await invoke<{
           selected_java_path: string;
@@ -1027,6 +1093,8 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         lastCommandArgs,
         lastLaunchTime,
         configLoaded,
+        gameDirChoicePrompt,
+        submitGameDirChoice,
         progress,
         launchStartedAt,
         launchEndedAt,

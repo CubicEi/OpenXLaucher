@@ -4,6 +4,7 @@ mod identity;
 mod java_runtime;
 mod memory;
 mod process;
+mod startup_detection;
 
 use std::path::PathBuf;
 

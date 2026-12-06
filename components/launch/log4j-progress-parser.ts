@@ -65,13 +65,15 @@ interface LogPattern {
 }
 
 /**
- * Minecraft log4j 日志模式匹配规则
+ * Minecraft 历代启动日志模式（详见 `lib/minecraft-startup-logs.ts`）
  *
- * 模组加载完成标记（优先于标题画面 / 世界加载）：
- * - Forge 1.12+: "Forge Mod Loader has successfully loaded N mods"
- * - Forge/NeoForge: "Mod loading complete" / "Early mod loading complete"
- * - 通用: "Mods loaded" / "successfully loaded N mods"
- * - Fabric/Quilt/原版回退（模组列表后、进世界前）: Sound engine / Narrator / Backend LWJGL
+ * 完成标记（原版，按时期）：
+ * - 1.0–1.5：OpenAL initialized / (Silent Mode)
+ * - 1.6–1.12：Sound engine started / Created textures-atlas
+ * - 1.13+：Sound engine、Narrator、Backend LWJGL
+ * - 加载器：Forge/Fabric 模组加载完成类行
+ *
+ * 注意：Setting user / LWJGL Version 仅表「正在启动」，不算完成。
  */
 const LOG_PATTERNS: LogPattern[] = [
   // JVM 启动
@@ -165,6 +167,22 @@ const LOG_PATTERNS: LogPattern[] = [
     isCompletion: true,
   },
   {
+    pattern: /Setting user:/i,
+    stageId: "initializing_game",
+  },
+  {
+    pattern: /LWJGL Version:/i,
+    stageId: "initializing_game",
+  },
+  {
+    pattern: /Starting up SoundSystem/i,
+    stageId: "initializing_game",
+  },
+  {
+    pattern: /\d+ achievements/i,
+    stageId: "initializing_game",
+  },
+  {
     pattern: /Setting up game/i,
     stageId: "initializing_game",
   },
@@ -207,6 +225,32 @@ const LOG_PATTERNS: LogPattern[] = [
   },
   {
     pattern: /Backend library:\s*LWJGL/i,
+    stageId: "loading_mods",
+    isCompletion: true,
+  },
+  // 1.0–1.5 纯文本 / 1.6+ log4j 原版就绪
+  {
+    pattern: /OpenAL initialized/i,
+    stageId: "loading_mods",
+    isCompletion: true,
+  },
+  {
+    pattern: /Switching to No Sound|\(Silent Mode\)/i,
+    stageId: "loading_mods",
+    isCompletion: true,
+  },
+  {
+    pattern: /Created:\s*\d+x\d+\s+textures-atlas/i,
+    stageId: "loading_mods",
+    isCompletion: true,
+  },
+  {
+    pattern: /Client started/i,
+    stageId: "loading_mods",
+    isCompletion: true,
+  },
+  {
+    pattern: /Minecraft has started|Started Minecraft|Display created|Created display/i,
     stageId: "loading_mods",
     isCompletion: true,
   },

@@ -151,6 +151,13 @@ export function getMcVersion(
   return undefined;
 }
 
+/** 是否已安装可用的模组加载器（排除原版 / 空值） */
+export function hasUsableModLoader(loader: string | null | undefined): boolean {
+  if (!loader) return false;
+  const normalized = loader.trim().toLowerCase();
+  return normalized !== "" && normalized !== "vanilla";
+}
+
 /** 从实例或配置中推断 Mod Loader 类型（前端字符串表示） */
 export function getModLoader(
   selectedInstance: InstanceData | null,

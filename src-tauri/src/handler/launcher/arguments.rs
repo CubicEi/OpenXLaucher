@@ -1667,6 +1667,15 @@ pub(super) fn build_jvm_arguments_inner(
     }
 
     // 确定要添加的游戏JAR路径
+    let instance_jar = minecraft_path_buf
+        .join("versions")
+        .join(version_name)
+        .join(format!("{}.jar", version_name));
+    let base_jar = minecraft_path_buf
+        .join("versions")
+        .join(&base_minecraft_version)
+        .join(format!("{}.jar", base_minecraft_version));
+
     let game_jar_path = if loadType != "0" && !loadName.is_empty() {
         // 对于有加载器的情况，需要检查是否真的在加载器目录中有独立的JAR
         // 对于像Fabric这样的加载器，JAR通常就是原版JAR，所以可能还是用原版路径
@@ -1675,41 +1684,50 @@ pub(super) fn build_jvm_arguments_inner(
             .join(loadName)
             .join(format!("{}.jar", loadName));
 
-        // 使用基础 Minecraft 版本来定位原版 JAR
-        // 这样可以处理整合包的情况，其中 version_name 是整合包名，但 JAR 在原版目录中
-        let vanilla_jar = minecraft_path_buf
-            .join("versions")
-            .join(&base_minecraft_version)
-            .join(format!("{}.jar", base_minecraft_version));
-
-        if vanilla_jar.exists() {
+        // 实例目录下的 JAR 优先：避免 b1.8 被误解析成 1.8 后去找错误路径
+        // （当 version_name 与 base 不同且实例 jar 真实存在时）
+        if instance_jar.exists()
+            && (base_minecraft_version != version_name || !base_jar.exists())
+            && loadName == version_name
+        {
+            println!("使用实例目录游戏JAR: {}", instance_jar.display());
+            instance_jar
+        } else if base_jar.exists() {
             println!(
                 "使用原版游戏JAR (基础版本 {}): {}",
                 base_minecraft_version,
-                vanilla_jar.display()
+                base_jar.display()
             );
-            vanilla_jar
+            base_jar
         } else if loader_jar.exists() {
             println!("使用加载器独立游戏JAR: {}", loader_jar.display());
             loader_jar
         } else {
-            // 两个都不存在，尝试使用 version_name 作为最后的回退
-            let fallback_jar = minecraft_path_buf
-                .join("versions")
-                .join(version_name)
-                .join(format!("{}.jar", version_name));
             println!(
                 "原版和加载器JAR都不存在，尝试回退路径: {}",
-                fallback_jar.display()
+                instance_jar.display()
             );
-            fallback_jar
+            instance_jar
         }
+    } else if instance_jar.exists() {
+        // 原版：优先用当前选中实例目录下的 JAR（目录名即版本 ID，如 b1.8）
+        if base_minecraft_version != version_name {
+            println!(
+                "使用实例目录游戏JAR（优先于推断基础版本 {}）: {}",
+                base_minecraft_version,
+                instance_jar.display()
+            );
+        }
+        instance_jar
+    } else if base_jar.exists() {
+        println!(
+            "使用基础版本游戏JAR {}: {}",
+            base_minecraft_version,
+            base_jar.display()
+        );
+        base_jar
     } else {
-        // 对于原版，使用标准路径
-        minecraft_path_buf
-            .join("versions")
-            .join(&base_minecraft_version)
-            .join(format!("{}.jar", base_minecraft_version))
+        instance_jar
     };
 
     // 验证游戏JAR文件是否存在

@@ -29,6 +29,16 @@ export { persistLauncherBackground } from "@/lib/appearance-background-persist";
 export type ThemeMode = "light" | "dark" | "system";
 export type HomeMode = "simple" | "full";
 export type AppLanguage = "zh-CN" | "en-US";
+export type CustomHomeSource = "none" | "local" | "remote";
+
+/** PCL Custom.xaml 主页来源（默认 none → 新闻兜底） */
+export interface CustomHomeSettings {
+  source: CustomHomeSource;
+  /** 本地 Custom.xaml 路径，建议 OpenX/Custom.xaml */
+  localPath: string;
+  /** 联网主页 URL；version 检查由后端按 PCL 规则推导 */
+  remoteUrl: string;
+}
 
 export interface BackgroundConfig {
   /** 用于 CSS / 预览的 blob: URL（运行时，不持久化） */
@@ -58,6 +68,7 @@ export interface AppearanceSettings {
   fontSize: number; // 12 ~ 18（整数 px，仅影响文字）
   background: BackgroundConfig;
   homeMode: HomeMode; // 主页模式：simple（简约）或 full（经典）
+  customHome: CustomHomeSettings;
 }
 
 export interface GeneralSettings {
@@ -113,6 +124,12 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
       blur: 6,
     },
     homeMode: "simple", // 默认简约模式
+    customHome: {
+      source: "none",
+      /** Placeholder; Appearance UI seeds absolute path via `custom_home_default_local_path`. */
+      localPath: "OpenX/Custom.xaml",
+      remoteUrl: "",
+    },
   },
 };
 
@@ -170,6 +187,10 @@ export function migrateSettingsV3(settings: LegacySettings): Partial<LauncherSet
       background: {
         ...DEFAULT_SETTINGS.appearance.background,
         ...(settings.appearance?.background ?? {}),
+      },
+      customHome: {
+        ...DEFAULT_SETTINGS.appearance.customHome,
+        ...((settings.appearance as Partial<AppearanceSettings> | undefined)?.customHome ?? {}),
       },
       themeId: "builtin.default",
     },
@@ -294,6 +315,10 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
               background: {
                 ...DEFAULT_SETTINGS.appearance.background,
                 ...(parsed.appearance?.background ?? {}),
+              },
+              customHome: {
+                ...DEFAULT_SETTINGS.appearance.customHome,
+                ...(parsed.appearance?.customHome ?? {}),
               },
             },
           };

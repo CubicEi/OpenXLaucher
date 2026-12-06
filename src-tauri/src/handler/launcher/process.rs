@@ -3,6 +3,9 @@ use crate::handler::launcher::game_process_state::{
     claim_termination_request, clear_process_if_pid, game_process_store, insert_process,
     mark_fully_started_if_pid, reset_termination_request_if_pid, GameProcess,
 };
+use crate::handler::launcher::startup_detection::{
+    line_indicates_client_ready, needs_startup_complete_fallback,
+};
 use crate::handler::mod_update_locks::is_game_dir_mod_update_locked;
 use serde::Serialize;
 use std::{
@@ -10,32 +13,66 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
+    time::{Duration, Instant},
 };
 use serde_json::json;
 use tauri::Emitter;
 
 use crate::handler::launch_trace_log::{launch_trace, launch_trace_error, launch_trace_warn};
 
-/// 检测游戏是否完全启动（模组加载完成即视为成功，不等待世界/主菜单）
-/// 通过 Minecraft 日志中的标志性字符串判断
 fn is_game_fully_started(line: &str) -> bool {
-    // Forge 1.12+: "Forge Mod Loader has successfully loaded N mods"
-    // Forge/NeoForge: "Mod loading complete" / "Early mod loading complete"
-    // 通用: "Mods loaded" / "successfully loaded N mods"
-    // Fabric/Quilt/原版回退（进世界前）: Sound engine / Narrator / Backend LWJGL
-    let lower = line.to_lowercase();
-    lower.contains("forge mod loader has successfully loaded")
-        || lower.contains("successfully loaded") && lower.contains("mods")
-        || lower.contains("mods loaded")
-        || (lower.contains("loading complete") && lower.contains("mod"))
-        || lower.contains("mod loading complete")
-        || lower.contains("early mod loading complete")
-        || lower.contains("sound engine started")
-        || lower.contains("narrator library")
-        || lower.contains("backend library:") && lower.contains("lwjgl")
-        || lower.contains("minecraft client started")
-        || lower.contains("minecraft client has started")
-        || lower.contains("minecraft initialized")
+    line_indicates_client_ready(line)
+}
+
+/// 早期版本与 1.6 以下常将日志写入 `logs/latest.log` 而非 stdout。
+fn spawn_latest_log_watcher(
+    game_dir: PathBuf,
+    pid: u32,
+    app_handle: tauri::AppHandle,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    thread::spawn(move || {
+        let log_path = game_dir.join("logs").join("latest.log");
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let mut processed_lines = 0usize;
+        while Instant::now() < deadline {
+            if let Ok(content) = std::fs::read_to_string(&log_path) {
+                let lines: Vec<&str> = content.lines().collect();
+                for line in lines.iter().skip(processed_lines) {
+                    if is_game_fully_started(line) && claim_startup_transition(&started) {
+                        let is_current = {
+                            let mut store = game_process_store().lock().unwrap();
+                            mark_fully_started_if_pid(&mut store, pid)
+                        };
+                        if is_current {
+                            let _ = app_handle.emit("game-fully-started", GamePidEvent { pid });
+                        }
+                        return;
+                    }
+                }
+                processed_lines = lines.len();
+            }
+            thread::sleep(Duration::from_millis(400));
+        }
+    });
+}
+
+fn maybe_emit_fully_started(
+    line: &str,
+    pid: u32,
+    started: &std::sync::atomic::AtomicBool,
+    app_handle: &tauri::AppHandle,
+) {
+    if !is_game_fully_started(line) || !claim_startup_transition(started) {
+        return;
+    }
+    let is_current_process = {
+        let mut store = game_process_store().lock().unwrap();
+        mark_fully_started_if_pid(&mut store, pid)
+    };
+    if is_current_process {
+        let _ = app_handle.emit("game-fully-started", GamePidEvent { pid });
+    }
 }
 
 /// 将进程结束状态转换为可展示的退出码。
@@ -357,6 +394,39 @@ pub fn run_command(
             // 用于检测"完全启动"的共享 flag
             let fully_started_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
+            // 早期版本日志极少：若进程仍在运行，超时后视为启动成功，避免 UI 卡在 JVM 启动
+            spawn_latest_log_watcher(
+                PathBuf::from(&game_directory),
+                pid,
+                app_handle.clone(),
+                fully_started_flag.clone(),
+            );
+
+            if needs_startup_complete_fallback(&minecraft_version)
+                || needs_startup_complete_fallback(&display_name)
+            {
+                let handle = app_handle.clone();
+                let flag = fully_started_flag.clone();
+                let version_for_log = minecraft_version.clone();
+                thread::spawn(move || {
+                    thread::sleep(Duration::from_secs(10));
+                    if !claim_startup_transition(&flag) {
+                        return;
+                    }
+                    let is_current_process = {
+                        let mut store = game_process_store().lock().unwrap();
+                        mark_fully_started_if_pid(&mut store, pid)
+                    };
+                    if is_current_process {
+                        info!(
+                            "早期版本启动超时回退：视为已启动 (pid={}, version={})",
+                            pid, version_for_log
+                        );
+                        let _ = handle.emit("game-fully-started", GamePidEvent { pid });
+                    }
+                });
+            }
+
             // 读取 stdout 并逐行转发给前端
             if let Some(out) = stdout {
                 let handle = app_handle.clone();
@@ -376,15 +446,7 @@ pub fn run_command(
                                 },
                             );
                             // 检测游戏是否已完全启动
-                            if is_game_fully_started(&line) && claim_startup_transition(&flag) {
-                                let is_current_process = {
-                                    let mut store = game_process_store().lock().unwrap();
-                                    mark_fully_started_if_pid(&mut store, pid)
-                                };
-                                if is_current_process {
-                                    let _ = handle.emit("game-fully-started", GamePidEvent { pid });
-                                }
-                            }
+                            maybe_emit_fully_started(&line, pid, &flag, &handle);
                         }
                     }
                 });
@@ -408,16 +470,7 @@ pub fn run_command(
                                     message: line.clone(),
                                 },
                             );
-                            // 同样在 stderr 中检测启动完成（有些启动日志走 stderr）
-                            if is_game_fully_started(&line) && claim_startup_transition(&flag) {
-                                let is_current_process = {
-                                    let mut store = game_process_store().lock().unwrap();
-                                    mark_fully_started_if_pid(&mut store, pid)
-                                };
-                                if is_current_process {
-                                    let _ = handle.emit("game-fully-started", GamePidEvent { pid });
-                                }
-                            }
+                            maybe_emit_fully_started(&line, pid, &flag, &handle);
                         }
                     }
                 });
