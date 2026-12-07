@@ -35,6 +35,9 @@ use handler::custom_home::{
     custom_home_default_local_path, custom_home_fetch_remote, custom_home_read_local,
     minecraft_news_fetch,
 };
+use handler::homepage_value::{
+    homepage_value_delete, homepage_value_get, homepage_value_get_all, homepage_value_set,
+};
 use downloader::dwPatch::{cancel_download, download_patcher};
 use downloader::version_install::{
     cancel_version_install_session, check_java_for_mc_version, list_active_download_tasks,
@@ -265,6 +268,10 @@ pub fn run() {
             custom_home_default_local_path,
             custom_home_fetch_remote,
             minecraft_news_fetch,
+            homepage_value_get,
+            homepage_value_get_all,
+            homepage_value_set,
+            homepage_value_delete,
             check_runtime_dependencies,
             write_runtime_log,
             read_file_base64,

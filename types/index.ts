@@ -221,6 +221,11 @@ export type LaunchConfig = {
   prefetchedData: string;
   /** 用户自定义 JVM 参数：空格/换行分隔，支持引号包裹；将被插入到默认 JVM 参数之后、主类之前 */
   customJvmArgs: string;
+  /**
+   * 额外游戏参数（主类之后），如 `--server` / `--quickPlayMultiplayer`。
+   * 通常仅作单次启动覆盖，不写入持久配置。
+   */
+  extraGameArgs?: string[];
 };
 
 /**

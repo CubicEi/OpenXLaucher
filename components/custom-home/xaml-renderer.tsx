@@ -1,7 +1,14 @@
 "use client";
 
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -9,8 +16,15 @@ import {
   collectXamlEvents,
   type CustomHomeEvent,
 } from "@/lib/custom-home/events";
+import { resolveXamlImageSources } from "@/lib/custom-home/image-source";
 import { isWhitelistedXamlTag, parseCustomHomeXaml } from "@/lib/custom-home/parse-xaml";
-import { parseGridColumns, xamlAttrsToStyle } from "@/lib/custom-home/style-map";
+import {
+  borderAttrsToStyle,
+  gridSpan,
+  parseGridColumns,
+  parseGridRows,
+  xamlAttrsToStyle,
+} from "@/lib/custom-home/style-map";
 import type { XamlNode } from "@/lib/custom-home/types";
 import { useI18n } from "@/components/i18n/use-i18n";
 
@@ -49,6 +63,19 @@ function extractColumnDefinitions(node: XamlNode): string | undefined {
   return undefined;
 }
 
+function extractRowDefinitions(node: XamlNode): string | undefined {
+  if (node.attrs.RowDefinitions) return node.attrs.RowDefinitions;
+  for (const child of node.children) {
+    if (child.tag.toLowerCase() === "grid.rowdefinitions") {
+      const heights = child.children
+        .filter((c) => c.tag.toLowerCase() === "rowdefinition")
+        .map((c) => c.attrs.Height ?? "*");
+      if (heights.length) return heights.join(",");
+    }
+  }
+  return undefined;
+}
+
 function filterRenderableChildren(node: XamlNode): XamlNode[] {
   return node.children.filter((child) => {
     const tag = child.tag.toLowerCase();
@@ -64,13 +91,143 @@ function filterRenderableChildren(node: XamlNode): XamlNode[] {
   });
 }
 
-function UnknownTag({ tag }: { tag: string }) {
-  const { t } = useI18n();
+function truthyAttr(...values: Array<string | undefined>): boolean {
+  return values.some((v) => /^(true|1)$/i.test(v ?? ""));
+}
+
+function LogoSvg({
+  path,
+  scale = 1,
+  className,
+}: {
+  path: string;
+  scale?: number;
+  className?: string;
+}) {
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-300">
-      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-      <span>{t("home.customHome.unsupportedControl", { tag })}</span>
-    </div>
+    <svg
+      viewBox="0 0 1024 1024"
+      className={cn("size-4 shrink-0", className)}
+      style={{ transform: scale !== 1 ? `scale(${scale})` : undefined }}
+      aria-hidden
+    >
+      <path d={path} fill="currentColor" />
+    </svg>
+  );
+}
+
+function XamlImage({
+  source,
+  fallbackSource,
+  loadingSource,
+  alt,
+  style,
+  className,
+  baseDir,
+}: {
+  source?: string;
+  fallbackSource?: string;
+  loadingSource?: string;
+  alt?: string;
+  style?: CSSProperties;
+  className?: string;
+  baseDir?: string;
+}) {
+  const requestKey = `${source ?? ""}|${fallbackSource ?? ""}|${loadingSource ?? ""}|${baseDir ?? ""}`;
+  const [imgState, setImgState] = useState<{
+    key: string;
+    src: string | null;
+    fallback: string | null;
+    loading: string | null;
+    phase: "loading" | "ready" | "empty";
+  }>({
+    key: requestKey,
+    src: null,
+    fallback: null,
+    loading: null,
+    phase: "loading",
+  });
+
+  if (imgState.key !== requestKey) {
+    setImgState({
+      key: requestKey,
+      src: null,
+      fallback: null,
+      loading: null,
+      phase: "loading",
+    });
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    void resolveXamlImageSources({
+      source,
+      fallbackSource,
+      loadingSource,
+      baseDir,
+    }).then((resolved) => {
+      if (cancelled) return;
+      if (resolved.primary) {
+        setImgState({
+          key: requestKey,
+          src: resolved.primary,
+          fallback: resolved.fallback,
+          loading: resolved.loading,
+          phase: "ready",
+        });
+      } else if (resolved.fallback) {
+        setImgState({
+          key: requestKey,
+          src: resolved.fallback,
+          fallback: null,
+          loading: resolved.loading,
+          phase: "ready",
+        });
+      } else {
+        setImgState({
+          key: requestKey,
+          src: null,
+          fallback: null,
+          loading: resolved.loading,
+          phase: "empty",
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [source, fallbackSource, loadingSource, baseDir, requestKey]);
+
+  const { src, fallback, loading, phase } = imgState;
+
+  if (phase === "empty") return null;
+
+  const display = phase === "loading" && loading ? loading : src;
+  if (!display) {
+    return (
+      <div
+        className={cn("h-8 w-8 animate-pulse rounded bg-muted/60", className)}
+        style={style}
+        aria-hidden
+      />
+    );
+  }
+
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={display}
+      alt={alt ?? ""}
+      className={cn("max-w-full object-contain", className)}
+      style={style}
+      onError={(e) => {
+        if (fallback && e.currentTarget.src !== fallback) {
+          e.currentTarget.src = fallback;
+          return;
+        }
+        e.currentTarget.style.display = "none";
+      }}
+    />
   );
 }
 
@@ -83,9 +240,15 @@ function MyCardView({
   renderChildren: (nodes: XamlNode[]) => ReactNode;
   onEvents?: XamlEventDispatcher;
 }) {
-  const canSwap = /^(true|1)$/i.test(node.attrs.CanSwap ?? "");
-  const defaultSwaped = /^(true|1)$/i.test(node.attrs.IsSwaped ?? "");
+  const canSwap = truthyAttr(node.attrs.CanSwap);
+  // PCL 2.10.6+ IsSwapped; older IsSwaped
+  const defaultSwaped = truthyAttr(node.attrs.IsSwapped, node.attrs.IsSwaped);
   const [swaped, setSwaped] = useState(defaultSwaped);
+  const [seenDefault, setSeenDefault] = useState(defaultSwaped);
+  if (seenDefault !== defaultSwaped) {
+    setSeenDefault(defaultSwaped);
+    setSwaped(defaultSwaped);
+  }
   const title = node.attrs.Title ?? "";
   const style = xamlAttrsToStyle(node.attrs);
   const events = collectXamlEvents(node);
@@ -125,13 +288,71 @@ function MyCardView({
   );
 }
 
+function MyListItemView({
+  node,
+  onEvents,
+  baseDir,
+}: {
+  node: XamlNode;
+  onEvents?: XamlEventDispatcher;
+  baseDir?: string;
+}) {
+  const title = node.attrs.Title ?? (nodeText(node) || "…");
+  const info = node.attrs.Info ?? "";
+  const logo = node.attrs.Logo ?? "";
+  const style = xamlAttrsToStyle(node.attrs);
+  const events = collectXamlEvents(node);
+  const clickable = /^clickable$/i.test(node.attrs.Type ?? "");
+
+  const content = (
+    <>
+      {logo ? (
+        <XamlImage
+          source={logo}
+          baseDir={baseDir}
+          className="size-8 shrink-0 rounded object-contain"
+          alt=""
+        />
+      ) : null}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-foreground">{title}</span>
+        {info ? (
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{info}</span>
+        ) : null}
+      </span>
+    </>
+  );
+
+  if (!clickable) {
+    return (
+      <div className="flex w-full items-center gap-2 px-2 py-1.5" style={style} title={node.attrs.ToolTip}>
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-muted/60"
+      style={style}
+      title={node.attrs.ToolTip}
+      onClick={() => {
+        if (events.length && onEvents) void onEvents(events);
+      }}
+    >
+      {content}
+    </button>
+  );
+}
+
 function ActionControl({
   node,
   variant,
   onEvents,
 }: {
   node: XamlNode;
-  variant: "button" | "text" | "list" | "icon";
+  variant: "button" | "text" | "icon";
   onEvents?: XamlEventDispatcher;
 }) {
   const label = nodeText(node) || node.attrs.ToolTip || "…";
@@ -140,35 +361,51 @@ function ActionControl({
   const colorType = (node.attrs.ColorType ?? "").toLowerCase();
   const highlight = colorType === "highlight";
   const danger = colorType === "red";
+  const logo = node.attrs.Logo ?? "";
+  const logoScale = Number(node.attrs.LogoScale ?? "1") || 1;
+  const isSvgPath = logo.length > 8 && !/^https?:/i.test(logo) && !/^pack:/i.test(logo) && !/[\\/]/.test(logo);
 
   const onClick = () => {
     if (events.length && onEvents) void onEvents(events);
   };
 
+  const icon = isSvgPath ? <LogoSvg path={logo} scale={logoScale} /> : null;
+
   if (variant === "text") {
     return (
       <button
         type="button"
-        className="text-sm text-primary underline-offset-2 hover:underline"
+        className="inline-flex items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
         style={style}
         title={node.attrs.ToolTip}
         onClick={onClick}
       >
+        {icon}
         {label}
       </button>
     );
   }
 
-  if (variant === "list") {
+  if (variant === "icon" && !node.attrs.Text && isSvgPath) {
+    const theme = (node.attrs.Theme ?? "Color").toLowerCase();
     return (
       <button
         type="button"
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-muted/60"
+        className={cn(
+          "inline-flex items-center justify-center rounded-md p-1.5",
+          theme === "red"
+            ? "text-destructive hover:bg-destructive/10"
+            : theme === "white"
+              ? "text-white hover:bg-white/10"
+              : theme === "black"
+                ? "text-foreground hover:bg-muted"
+                : "text-primary hover:bg-primary/10",
+        )}
         style={style}
         title={node.attrs.ToolTip}
         onClick={onClick}
       >
-        {label}
+        <LogoSvg path={logo} scale={logoScale} className="size-5" />
       </button>
     );
   }
@@ -178,33 +415,56 @@ function ActionControl({
       type="button"
       size="sm"
       variant={danger ? "destructive" : highlight ? "default" : "outline"}
-      className={cn(variant === "icon" && "gap-1.5")}
+      className="gap-1.5"
       style={style}
       title={node.attrs.ToolTip}
       onClick={onClick}
     >
+      {icon}
       {label}
     </Button>
   );
 }
 
-function renderNode(
-  node: XamlNode,
-  key: string,
-  onEvents: XamlEventDispatcher | undefined,
-  unsupportedLabel: (tag: string) => string,
-): ReactNode {
+function hintThemeClass(node: XamlNode): string {
+  const theme = (node.attrs.Theme ?? "").toLowerCase();
+  if (theme === "red") {
+    return "border-destructive/40 bg-destructive/10 text-destructive";
+  }
+  if (theme === "yellow") {
+    return "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200";
+  }
+  if (theme === "blue") {
+    return "border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-200";
+  }
+  // Legacy IsWarn (default True → yellow)
+  const warn = !/^(false|0)$/i.test(node.attrs.IsWarn ?? "True");
+  return warn
+    ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+    : "border-primary/30 bg-primary/5 text-foreground";
+}
+
+type RenderCtx = {
+  onEvents?: XamlEventDispatcher;
+  baseDir?: string;
+};
+
+function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
   const tag = node.tag;
   const lower = tag.toLowerCase();
   const style = xamlAttrsToStyle(node.attrs);
 
   const renderChildren = (nodes: XamlNode[]) =>
-    nodes.map((child, index) =>
-      renderNode(child, `${key}-${index}`, onEvents, unsupportedLabel),
-    );
+    nodes.map((child, index) => renderNode(child, `${key}-${index}`, ctx));
 
+  // Soft-load: unknown tags render empty, or passthrough recognizable children.
   if (!isWhitelistedXamlTag(tag) && lower !== "openxcustomhomeroot") {
-    return <UnknownTag key={key} tag={tag} />;
+    if (process.env.NODE_ENV === "development") {
+      console.debug("[custom-home] soft-skip tag", tag);
+    }
+    const kids = filterRenderableChildren(node);
+    if (kids.length === 0) return null;
+    return <Fragment key={key}>{renderChildren(kids)}</Fragment>;
   }
 
   switch (lower) {
@@ -220,22 +480,72 @@ function renderNode(
         </div>
       );
     }
+    case "wrappanel":
+      return (
+        <div key={key} className="flex flex-row flex-wrap items-start gap-2" style={style}>
+          {renderChildren(filterRenderableChildren(node))}
+        </div>
+      );
+    case "dockpanel":
+      return (
+        <div key={key} className="flex flex-col gap-2" style={style}>
+          {renderChildren(filterRenderableChildren(node))}
+        </div>
+      );
+    case "canvas":
+      return (
+        <div key={key} className="relative" style={style}>
+          {renderChildren(filterRenderableChildren(node))}
+        </div>
+      );
+    case "scrollviewer":
+      return (
+        <div key={key} className="max-h-full overflow-auto" style={style}>
+          {renderChildren(filterRenderableChildren(node))}
+        </div>
+      );
+    case "border":
+      return (
+        <div key={key} style={borderAttrsToStyle(node.attrs)}>
+          {renderChildren(filterRenderableChildren(node))}
+        </div>
+      );
     case "grid": {
       const columns = parseGridColumns(extractColumnDefinitions(node));
+      const rows = parseGridRows(extractRowDefinitions(node));
       return (
         <div
           key={key}
           className="grid gap-2"
-          style={{ ...style, gridTemplateColumns: columns }}
+          style={{
+            ...style,
+            gridTemplateColumns: columns,
+            ...(rows ? { gridTemplateRows: rows } : null),
+          }}
         >
           {filterRenderableChildren(node).map((child, index) => {
-            const childStyle: CSSProperties = {
-              gridColumn: gridColumnIndex(child.attrs),
-              gridRow: gridRowIndex(child.attrs),
-            };
+            const col = gridColumnIndex(child.attrs);
+            const row = gridRowIndex(child.attrs);
+            const colSpan = gridSpan(child.attrs, "column");
+            const rowSpan = gridSpan(child.attrs, "row");
+            const childStyle: CSSProperties = {};
+            if (col != null && colSpan) {
+              childStyle.gridColumn = `${col} / span ${colSpan}`;
+            } else if (col != null) {
+              childStyle.gridColumn = col;
+            } else if (colSpan) {
+              childStyle.gridColumn = `span ${colSpan}`;
+            }
+            if (row != null && rowSpan) {
+              childStyle.gridRow = `${row} / span ${rowSpan}`;
+            } else if (row != null) {
+              childStyle.gridRow = row;
+            } else if (rowSpan) {
+              childStyle.gridRow = `span ${rowSpan}`;
+            }
             return (
               <div key={`${key}-cell-${index}`} style={childStyle}>
-                {renderNode(child, `${key}-c${index}`, onEvents, unsupportedLabel)}
+                {renderNode(child, `${key}-c${index}`, ctx)}
               </div>
             );
           })}
@@ -251,26 +561,15 @@ function renderNode(
     }
     case "image":
     case "myimage": {
-      const src = node.attrs.Source ?? node.attrs.Path ?? "";
-      if (!src || src.startsWith("pack://")) {
-        return (
-          <div
-            key={key}
-            className="flex h-12 items-center justify-center rounded-md bg-muted text-[11px] text-muted-foreground"
-            style={style}
-          >
-            {unsupportedLabel("pack:// image")}
-          </div>
-        );
-      }
       return (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
+        <XamlImage
           key={key}
-          src={src}
+          source={node.attrs.Source ?? node.attrs.Path}
+          fallbackSource={node.attrs.FallbackSource}
+          loadingSource={node.attrs.LoadingSource}
           alt={node.attrs.ToolTip ?? ""}
-          className="max-w-full object-contain"
           style={style}
+          baseDir={ctx.baseDir}
         />
       );
     }
@@ -280,24 +579,18 @@ function renderNode(
           key={key}
           node={node}
           renderChildren={renderChildren}
-          onEvents={onEvents}
+          onEvents={ctx.onEvents}
         />
       );
     case "myhint": {
-      const warn = !/^(false|0)$/i.test(node.attrs.IsWarn ?? "True");
       return (
         <div
           key={key}
-          className={cn(
-            "rounded-lg border px-3 py-2 text-xs leading-relaxed",
-            warn
-              ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200"
-              : "border-primary/30 bg-primary/5 text-foreground",
-          )}
+          className={cn("rounded-lg border px-3 py-2 text-xs leading-relaxed", hintThemeClass(node))}
           style={style}
           onClick={() => {
             const events = collectXamlEvents(node);
-            if (events.length) void onEvents?.(events);
+            if (events.length) void ctx.onEvents?.(events);
           }}
         >
           {nodeText(node)}
@@ -305,14 +598,18 @@ function renderNode(
       );
     }
     case "mybutton":
-      return <ActionControl key={key} node={node} variant="button" onEvents={onEvents} />;
+      return <ActionControl key={key} node={node} variant="button" onEvents={ctx.onEvents} />;
     case "mytextbutton":
-      return <ActionControl key={key} node={node} variant="text" onEvents={onEvents} />;
+      return <ActionControl key={key} node={node} variant="text" onEvents={ctx.onEvents} />;
     case "mylistitem":
-      return <ActionControl key={key} node={node} variant="list" onEvents={onEvents} />;
+      return (
+        <MyListItemView key={key} node={node} onEvents={ctx.onEvents} baseDir={ctx.baseDir} />
+      );
     case "myiconbutton":
     case "myicontextbutton":
-      return <ActionControl key={key} node={node} variant="icon" onEvents={onEvents} />;
+      return <ActionControl key={key} node={node} variant="icon" onEvents={ctx.onEvents} />;
+    case "openxcustomhomeroot":
+      return <Fragment key={key}>{renderChildren(filterRenderableChildren(node))}</Fragment>;
     default:
       return (
         <div key={key} style={style}>
@@ -326,10 +623,13 @@ export function XamlRenderer({
   xaml,
   onEvents,
   className,
+  imageBaseDir,
 }: {
   xaml: string;
   onEvents?: XamlEventDispatcher;
   className?: string;
+  /** Directory of Custom.xaml for resolving relative image paths. */
+  imageBaseDir?: string;
 }) {
   const { t } = useI18n();
   const nodes = useMemo(() => {
@@ -354,14 +654,11 @@ export function XamlRenderer({
     );
   }
 
-  const unsupportedLabel = (tag: string) =>
-    t("home.customHome.unsupportedControl", { tag });
+  const ctx: RenderCtx = { onEvents, baseDir: imageBaseDir };
 
   return (
     <div className={cn("flex flex-col gap-3", className)}>
-      {nodes.map((node, index) =>
-        renderNode(node, `root-${index}`, onEvents, unsupportedLabel),
-      )}
+      {nodes.map((node, index) => renderNode(node, `root-${index}`, ctx))}
     </div>
   );
 }

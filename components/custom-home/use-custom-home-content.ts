@@ -4,8 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import {
   customHomeFetchRemote,
   customHomeReadLocal,
+  homepageValueGetAll,
 } from "@/lib/custom-home/api";
-import { replaceCustomHomeTags, type ReplaceTagContext } from "@/lib/custom-home/replace-tags";
+import {
+  replaceCustomHomeTags,
+  type ReplaceTagContext,
+} from "@/lib/custom-home/replace-tags";
 import type { CustomHomeSettings } from "@/components/settings/settings-provider";
 
 export type CustomHomeContentState =
@@ -43,9 +47,11 @@ async function fetchCustomHomeContent(
       raw = result.xaml;
       fromCache = result.fromCache;
     }
+
+    const variables = await homepageValueGetAll();
     return {
       status: "ready",
-      xaml: replaceCustomHomeTags(raw, replaceCtx),
+      xaml: replaceCustomHomeTags(raw, { ...replaceCtx, variables }),
       fromCache,
     };
   } catch (error) {
@@ -101,4 +107,15 @@ export function useCustomHomeContent(
   }, [customHome, refreshToken, replaceCtx]);
 
   return { state, reload: load };
+}
+
+/** Parent directory of a local Custom.xaml path (for relative images). */
+export function customHomeImageBaseDir(localPath: string | undefined): string | undefined {
+  const path = (localPath ?? "").trim();
+  if (!path) return undefined;
+  const normalized = path.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  if (idx <= 0) return undefined;
+  // Preserve original separators when possible.
+  return path.slice(0, path.length - (normalized.length - idx));
 }

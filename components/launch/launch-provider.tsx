@@ -964,6 +964,10 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
           windowHeight: merged.windowHeight || "486",
           customJvmArgs: merged.customJvmArgs || "",
           processPriority: merged.processPriority || "medium",
+          extraGameArgs:
+            merged.extraGameArgs && merged.extraGameArgs.length > 0
+              ? merged.extraGameArgs
+              : null,
         });
 
         launchTrace("ui.invoke", "launch_game 返回成功", {

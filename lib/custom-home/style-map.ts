@@ -155,20 +155,57 @@ export function xamlAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
   return style;
 }
 
+function parseGridTrack(part: string): string {
+  if (part === "*" || part.toLowerCase() === "1*") return "1fr";
+  if (part.endsWith("*")) {
+    const n = part.slice(0, -1);
+    return `${n || 1}fr`;
+  }
+  if (/^auto$/i.test(part)) return "auto";
+  return parseLength(part) ?? "auto";
+}
+
 export function parseGridColumns(definitions: string | undefined): string {
   if (!definitions?.trim()) return "1fr";
   return definitions
     .split(/[, ]+/)
     .map((part) => part.trim())
     .filter(Boolean)
-    .map((part) => {
-      if (part === "*" || part.toLowerCase() === "1*") return "1fr";
-      if (part.endsWith("*")) {
-        const n = part.slice(0, -1);
-        return `${n || 1}fr`;
-      }
-      if (/^auto$/i.test(part)) return "auto";
-      return parseLength(part) ?? "auto";
-    })
+    .map(parseGridTrack)
     .join(" ");
+}
+
+export function parseGridRows(definitions: string | undefined): string | undefined {
+  if (!definitions?.trim()) return undefined;
+  return definitions
+    .split(/[, ]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map(parseGridTrack)
+    .join(" ");
+}
+
+/** Read Grid.ColumnSpan / Grid.RowSpan (1-based WPF indices already handled by callers). */
+export function gridSpan(attrs: XamlAttrMap, kind: "column" | "row"): number | undefined {
+  const raw =
+    kind === "column"
+      ? attrs["Grid.ColumnSpan"] ?? attrs.ColumnSpan
+      : attrs["Grid.RowSpan"] ?? attrs.RowSpan;
+  if (raw == null || raw === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 1 ? n : undefined;
+}
+
+export function borderAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
+  const style: CSSProperties = { ...xamlAttrsToStyle(attrs) };
+  const thickness = thicknessToCss(attrs.BorderThickness ?? attrs.BorderWidth);
+  if (thickness) style.borderWidth = thickness;
+  const brush = mapForeground(attrs.BorderBrush);
+  if (brush) style.borderColor = brush;
+  if (thickness || brush) style.borderStyle = style.borderStyle ?? "solid";
+  const bg = mapForeground(attrs.Background);
+  if (bg) style.background = bg;
+  const radius = parseLength(attrs.CornerRadius);
+  if (radius) style.borderRadius = radius;
+  return style;
 }

@@ -45,6 +45,8 @@ pub fn launch_game(
     window_height: &str,
     custom_jvm_args: &str,
     process_priority: Option<String>,
+    // Extra Minecraft client args appended after the main class (e.g. `--server` / quickPlay).
+    extra_game_args: Option<Vec<String>>,
 ) -> Result<String, String> {
     crate::handler::system::schedule_launcher_profiles_check();
 
@@ -215,7 +217,7 @@ pub fn launch_game(
     );
 
     // 先构建参数
-    let args = build_jvm_arguments_inner(
+    let mut args = build_jvm_arguments_inner(
         app.clone(),
         minecraft_path,
         &resolved_java_path,
@@ -243,6 +245,15 @@ pub fn launch_game(
         );
         e.to_string()
     })?;
+
+    if let Some(extra) = extra_game_args {
+        for tok in extra {
+            let trimmed = tok.trim();
+            if !trimmed.is_empty() {
+                args.push(trimmed.to_string());
+            }
+        }
+    }
 
     launch_trace(
         "rust.build_args",

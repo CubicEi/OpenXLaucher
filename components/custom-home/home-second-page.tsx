@@ -8,28 +8,49 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MinecraftNewsPanel } from "@/components/custom-home/minecraft-news-panel";
 import { XamlRenderer } from "@/components/custom-home/xaml-renderer";
-import { useCustomHomeContent } from "@/components/custom-home/use-custom-home-content";
+import {
+  customHomeImageBaseDir,
+  useCustomHomeContent,
+} from "@/components/custom-home/use-custom-home-content";
 import { useAccountContext } from "@/components/accounts/account-provider";
 import { useCornerNotice } from "@/components/global/corner-notice";
 import { useI18n } from "@/components/i18n/use-i18n";
 import { useLaunchContext } from "@/components/launch/launch-provider";
+import { useDownloadManager } from "@/components/download/download-provider";
 import {
   DEFAULT_SETTINGS,
   useSettings,
 } from "@/components/settings/settings-provider";
 import {
+  buildServerJoinGameArgs,
   mapPclPageToRoute,
   splitEventData,
   SUPPORTED_EVENT_TYPES,
   type CustomHomeEvent,
 } from "@/lib/custom-home/events";
-import { openExternalUrl } from "@/lib/custom-home/api";
+import {
+  homepageValueSet,
+  openExternalUrl,
+} from "@/lib/custom-home/api";
+import { DEFAULT_PCL_VERSION } from "@/lib/custom-home/replace-tags";
 import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
 import { cn } from "@/lib/utils";
+
+type MemoryOptimizationReport = {
+  freed_mb?: number;
+  freedMb?: number;
+};
 
 const MINECRAFT_OFFICIAL = "https://www.minecraft.net";
 const WIKI_ZH = "https://zh.minecraft.wiki";
 const WIKI_EN = "https://minecraft.fandom.com/wiki/Minecraft_Wiki";
+
+function isSilentFlag(raw: string | undefined): boolean {
+  const v = (raw ?? "").trim();
+  if (!v) return false;
+  if (v === "-" || v === "1" || /^true$/i.test(v) || /^silent$/i.test(v)) return true;
+  return false;
+}
 
 export function HomeSecondPage({ className }: { className?: string }) {
   const router = useRouter();
@@ -38,11 +59,13 @@ export function HomeSecondPage({ className }: { className?: string }) {
   const { selectedProfile } = useAccountContext();
   const { config, launchGame, updateConfig } = useLaunchContext();
   const { pushNotice } = useCornerNotice();
+  const { startCustomDownload } = useDownloadManager();
   const customHome =
     settings.appearance.customHome ?? DEFAULT_SETTINGS.appearance.customHome;
   const [refreshToken, setRefreshToken] = useState(0);
   const [popup, setPopup] = useState<{ title: string; body: string } | null>(null);
   const [pendingOpenFile, setPendingOpenFile] = useState<string | null>(null);
+  const [pendingCommand, setPendingCommand] = useState<string | null>(null);
 
   const replaceCtx = useMemo(
     () => ({
@@ -50,15 +73,29 @@ export function HomeSecondPage({ className }: { className?: string }) {
       name: selectedProfile?.name ?? config.versionName ?? "",
       path: config.minecraftPath ?? "",
       minecraft: config.minecraftPath ?? "",
+      pclVersion: DEFAULT_PCL_VERSION,
+      setup: {
+        language: language ?? "",
+        version: config.versionName ?? "",
+        minecraft: config.minecraftPath ?? "",
+        java: config.javaPath ?? "",
+      },
     }),
     [
+      config.javaPath,
       config.minecraftPath,
       config.versionName,
+      language,
       selectedProfile?.name,
     ],
   );
 
   const { state } = useCustomHomeContent(customHome, replaceCtx, refreshToken);
+
+  const imageBaseDir = useMemo(() => {
+    if (customHome.source !== "local") return undefined;
+    return customHomeImageBaseDir(customHome.localPath);
+  }, [customHome.localPath, customHome.source]);
 
   // 静态导出预渲染的是构建时日期：必须挂载后再算，否则水合失败会让 React 重建 <html>，清掉主题色/背景内联样式
   const mounted = useSyncExternalStore(
@@ -95,6 +132,39 @@ export function HomeSecondPage({ className }: { className?: string }) {
     setRefreshToken((n) => n + 1);
   }, []);
 
+  const resolveDownloadDirectory = useCallback(async (): Promise<string | null> => {
+    try {
+      const prefs = await invoke<{ customDownloadDirectory?: string | null }>(
+        "get_download_prefs",
+      );
+      if (prefs.customDownloadDirectory?.trim()) {
+        return prefs.customDownloadDirectory.trim();
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      const mod = await import("@tauri-apps/plugin-dialog");
+      const result = await mod.open({
+        directory: true,
+        multiple: false,
+        title: t("home.customHome.pickDownloadDir"),
+      });
+      if (typeof result === "string" && result.trim()) {
+        const dir = result.trim();
+        try {
+          await invoke("set_custom_download_directory", { directory: dir });
+        } catch {
+          /* ignore persist failure */
+        }
+        return dir;
+      }
+    } catch {
+      /* cancelled */
+    }
+    return null;
+  }, [t]);
+
   const dispatchEvents = useCallback(
     async (events: CustomHomeEvent[]) => {
       for (const event of events) {
@@ -102,10 +172,10 @@ export function HomeSecondPage({ className }: { className?: string }) {
         const data = event.data ?? "";
 
         if (!SUPPORTED_EVENT_TYPES.has(type)) {
-          pushNotice({
-            message: `${t("home.customHome.unsupportedEvent")}: ${type}`,
-            variant: "info",
-          });
+          // Soft-load: unrecognized events are silent (dev log only).
+          if (process.env.NODE_ENV === "development") {
+            console.debug("[custom-home] skip event", type, data);
+          }
           continue;
         }
 
@@ -160,16 +230,37 @@ export function HomeSecondPage({ className }: { className?: string }) {
           case "启动游戏": {
             const [versionRaw, server] = splitEventData(data);
             const version = (versionRaw ?? "").trim();
-            if (!version || version === "\\current") {
-              await launchGame();
-            } else {
-              updateConfig({ versionName: version, loadName: version });
-              await launchGame({ versionName: version, loadName: version });
-            }
-            if (server?.trim()) {
+            const serverTrim = (server ?? "").trim();
+            const extraGameArgs = serverTrim
+              ? buildServerJoinGameArgs(
+                  serverTrim,
+                  version && version !== "\\current" ? version : config.minecraftVersion,
+                )
+              : undefined;
+
+            try {
+              if (!version || version === "\\current") {
+                await launchGame(extraGameArgs?.length ? { extraGameArgs } : undefined);
+              } else {
+                updateConfig({ versionName: version, loadName: version });
+                await launchGame({
+                  versionName: version,
+                  loadName: version,
+                  ...(extraGameArgs?.length ? { extraGameArgs } : null),
+                });
+              }
+              if (serverTrim) {
+                pushNotice({
+                  message: t("home.customHome.serverJoinStarted", { server: serverTrim }),
+                  variant: "info",
+                });
+              }
+            } catch (e) {
               pushNotice({
-                message: t("home.customHome.serverJoinHint", { server: server.trim() }),
-                variant: "info",
+                message: `${t("home.customHome.launchFailed")}: ${
+                  e instanceof Error ? e.message : String(e)
+                }`,
+                variant: "error",
               });
             }
             break;
@@ -180,14 +271,79 @@ export function HomeSecondPage({ className }: { className?: string }) {
             setPendingOpenFile(path);
             break;
           }
+          case "执行命令": {
+            const cmd = data.trim();
+            if (!cmd) break;
+            setPendingCommand(cmd);
+            break;
+          }
           case "下载文件": {
-            const [url] = splitEventData(data);
+            const [url, fileName] = splitEventData(data);
             if (!url?.trim()) break;
             try {
-              await openExternalUrl(url.trim());
+              const directory = await resolveDownloadDirectory();
+              if (!directory) {
+                pushNotice({
+                  message: t("home.customHome.downloadDirRequired"),
+                  variant: "info",
+                });
+                break;
+              }
+              await startCustomDownload({
+                url: url.trim(),
+                directory,
+                fileName: fileName?.trim() ? fileName.trim() : null,
+                label: t("home.customHome.downloadLabel"),
+              });
+              pushNotice({
+                message: t("home.customHome.downloadStarted"),
+                variant: "success",
+              });
             } catch (e) {
               pushNotice({
-                message: `${t("home.customHome.openLinkFailed")}: ${
+                message: `${t("home.customHome.downloadFailed")}: ${
+                  e instanceof Error ? e.message : String(e)
+                }`,
+                variant: "error",
+              });
+            }
+            break;
+          }
+          case "修改变量":
+          case "写入变量": {
+            const [name, value, silentRaw] = splitEventData(data);
+            const varName = (name ?? "").trim();
+            if (!varName) break;
+            try {
+              await homepageValueSet(varName, value ?? "");
+              if (!isSilentFlag(silentRaw)) {
+                pushNotice({
+                  message: t("home.customHome.variableSaved", { name: varName }),
+                  variant: "success",
+                });
+              }
+            } catch (e) {
+              pushNotice({
+                message: `${t("home.customHome.variableSaveFailed")}: ${
+                  e instanceof Error ? e.message : String(e)
+                }`,
+                variant: "error",
+              });
+            }
+            break;
+          }
+          case "内存优化": {
+            try {
+              const report = await invoke<MemoryOptimizationReport>("optimize_memory_usage");
+              pushNotice({
+                message: t("home.customHome.memoryOptimized", {
+                  freed: String(report.freed_mb ?? report.freedMb ?? 0),
+                }),
+                variant: "success",
+              });
+            } catch (e) {
+              pushNotice({
+                message: `${t("home.customHome.memoryOptimizeFailed")}: ${
                   e instanceof Error ? e.message : String(e)
                 }`,
                 variant: "error",
@@ -211,10 +367,9 @@ export function HomeSecondPage({ className }: { className?: string }) {
             const [pageType, pageSub] = splitEventData(data);
             const route = mapPclPageToRoute(pageType ?? "", pageSub);
             if (!route) {
-              pushNotice({
-                message: `${t("home.customHome.unsupportedEvent")}: ${data}`,
-                variant: "info",
-              });
+              if (process.env.NODE_ENV === "development") {
+                console.debug("[custom-home] unknown page", data);
+              }
               break;
             }
             navigateWithMainTransition(router, route);
@@ -225,7 +380,17 @@ export function HomeSecondPage({ className }: { className?: string }) {
         }
       }
     },
-    [launchGame, pushNotice, requestRefresh, router, t, updateConfig],
+    [
+      config.minecraftVersion,
+      launchGame,
+      pushNotice,
+      requestRefresh,
+      resolveDownloadDirectory,
+      router,
+      startCustomDownload,
+      t,
+      updateConfig,
+    ],
   );
 
   const confirmOpenFile = async () => {
@@ -233,7 +398,6 @@ export function HomeSecondPage({ className }: { className?: string }) {
     setPendingOpenFile(null);
     if (!path) return;
     try {
-      // Prefer dedicated path opener when available; fall back to open_external.
       try {
         await invoke("vm_open_path", { path });
       } catch {
@@ -242,6 +406,23 @@ export function HomeSecondPage({ className }: { className?: string }) {
     } catch (e) {
       pushNotice({
         message: `${t("home.customHome.openFileFailed")}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+        variant: "error",
+      });
+    }
+  };
+
+  const confirmRunCommand = async () => {
+    const cmd = pendingCommand;
+    setPendingCommand(null);
+    if (!cmd) return;
+    try {
+      // After explicit confirm: open via system handler (URL / path / app name).
+      await openExternalUrl(cmd);
+    } catch (e) {
+      pushNotice({
+        message: `${t("home.customHome.commandFailed")}: ${
           e instanceof Error ? e.message : String(e)
         }`,
         variant: "error",
@@ -338,7 +519,11 @@ export function HomeSecondPage({ className }: { className?: string }) {
               </div>
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                <XamlRenderer xaml={state.xaml} onEvents={dispatchEvents} />
+                <XamlRenderer
+                  xaml={state.xaml}
+                  onEvents={dispatchEvents}
+                  imageBaseDir={imageBaseDir}
+                />
               </div>
             )}
           </>
@@ -384,6 +569,31 @@ export function HomeSecondPage({ className }: { className?: string }) {
         ]}
       >
         <p className="break-all text-sm text-muted-foreground">{pendingOpenFile}</p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={pendingCommand != null}
+        onOpenChange={(open) => {
+          if (!open) setPendingCommand(null);
+        }}
+        title={t("home.customHome.runCommandConfirmTitle")}
+        actions={[
+          {
+            label: t("common.cancel"),
+            variant: "outline",
+            onClick: () => setPendingCommand(null),
+          },
+          {
+            label: t("home.customHome.runCommandConfirm"),
+            variant: "destructive",
+            onClick: () => void confirmRunCommand(),
+          },
+        ]}
+      >
+        <p className="text-sm text-muted-foreground">{t("home.customHome.runCommandWarning")}</p>
+        <p className="mt-2 break-all rounded-md bg-muted/60 px-2 py-1.5 font-mono text-xs">
+          {pendingCommand}
+        </p>
       </ConfirmDialog>
     </section>
   );

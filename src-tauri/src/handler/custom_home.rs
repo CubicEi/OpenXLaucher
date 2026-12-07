@@ -209,17 +209,48 @@ fn absolute_news_image(url: &str) -> String {
     }
 }
 
-/// Read a local Custom.xaml (or any homepage XAML) file as text.
-#[tauri::command]
-pub fn custom_home_read_local(path: String) -> Result<String, String> {
+/// Strip a leading `OpenX/` / `OpenX\` (or `./OpenX/`) so relative paths join cleanly
+/// under [`portable_data_dir`], which already ends with `OpenX`.
+fn strip_openx_prefix(path: &str) -> &str {
+    let normalized = path.replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
+    let rest_len = if let Some(rest) = lower.strip_prefix("./openx/") {
+        rest.len()
+    } else if let Some(rest) = lower.strip_prefix("openx/") {
+        rest.len()
+    } else {
+        return path;
+    };
+    // `\`→`/` keeps length, so suffix length matches the original path.
+    let prefix_len = path.len().saturating_sub(rest_len);
+    path.get(prefix_len..)
+        .unwrap_or(path)
+        .trim_start_matches(['/', '\\'])
+}
+
+/// Resolve a local homepage path: absolute paths stay as-is; relative paths
+/// (e.g. `Custom.xaml` or `OpenX/Custom.xaml`) resolve under [`portable_data_dir`].
+pub fn resolve_local_homepage_path(path: &str) -> Result<PathBuf, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("本地自定义主页路径不能为空".to_string());
     }
-    let target = PathBuf::from(trimmed);
-    if !target.is_absolute() {
-        return Err(format!("路径必须是绝对路径: {trimmed}"));
+    let candidate = PathBuf::from(trimmed);
+    if candidate.is_absolute() {
+        return Ok(candidate);
     }
+
+    let relative = strip_openx_prefix(trimmed).trim_start_matches(['/', '\\']);
+    if relative.is_empty() {
+        return Err("本地自定义主页路径不能为空".to_string());
+    }
+    Ok(portable_data_dir().join(relative))
+}
+
+/// Read a local Custom.xaml (or any homepage XAML) file as text.
+#[tauri::command]
+pub fn custom_home_read_local(path: String) -> Result<String, String> {
+    let target = resolve_local_homepage_path(&path)?;
     if !target.is_file() {
         return Err(format!("自定义主页文件不存在: {}", target.display()));
     }
@@ -483,5 +514,38 @@ mod tests {
         assert!(ua.starts_with("PCL2/"));
         assert!(ua.contains("Chrome/63.0.3239.132"));
         assert_eq!(pcl_referer(), format!("http://{PCL_VERSION_CODE}.pcl2.server/"));
+    }
+
+    #[test]
+    fn strip_openx_prefix_variants() {
+        assert_eq!(strip_openx_prefix("Custom.xaml"), "Custom.xaml");
+        assert_eq!(strip_openx_prefix("OpenX/Custom.xaml"), "Custom.xaml");
+        assert_eq!(strip_openx_prefix("openx\\Custom.xaml"), "Custom.xaml");
+        assert_eq!(strip_openx_prefix("./OpenX/foo/bar.xaml"), "foo/bar.xaml");
+        assert_eq!(strip_openx_prefix("OpenXExtra/x.xaml"), "OpenXExtra/x.xaml");
+    }
+
+    #[test]
+    fn resolve_relative_under_portable_data_dir() {
+        let a = resolve_local_homepage_path("Custom.xaml").unwrap();
+        let b = resolve_local_homepage_path("OpenX/Custom.xaml").unwrap();
+        let c = resolve_local_homepage_path("OpenX\\Custom.xaml").unwrap();
+        assert_eq!(a, portable_data_dir().join("Custom.xaml"));
+        assert_eq!(a, b);
+        assert_eq!(a, c);
+    }
+
+    #[test]
+    fn resolve_absolute_unchanged() {
+        #[cfg(windows)]
+        {
+            let p = resolve_local_homepage_path(r"D:\data\Custom.xaml").unwrap();
+            assert_eq!(p, PathBuf::from(r"D:\data\Custom.xaml"));
+        }
+        #[cfg(not(windows))]
+        {
+            let p = resolve_local_homepage_path("/tmp/Custom.xaml").unwrap();
+            assert_eq!(p, PathBuf::from("/tmp/Custom.xaml"));
+        }
     }
 }

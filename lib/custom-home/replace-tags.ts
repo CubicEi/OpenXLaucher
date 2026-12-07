@@ -4,7 +4,16 @@ export interface ReplaceTagContext {
   path?: string;
   minecraft?: string;
   now?: Date;
+  /** Persisted homepage variables (`{variable:name}`). */
+  variables?: Record<string, string>;
+  /** Mimicked PCL version string for `{pcl_version}`. */
+  pclVersion?: string;
+  /** Optional `{setup:…}` mappings into OpenX settings. */
+  setup?: Record<string, string>;
 }
+
+/** Matches backend `PCL_VERSION_STANDARD` for community filter compatibility. */
+export const DEFAULT_PCL_VERSION = "2.10.9";
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -24,6 +33,10 @@ function formatTime(d: Date): string {
  */
 export function replaceCustomHomeTags(source: string, ctx: ReplaceTagContext = {}): string {
   const now = ctx.now ?? new Date();
+  const variables = ctx.variables ?? {};
+  const setup = ctx.setup ?? {};
+  const pclVersion = ctx.pclVersion ?? DEFAULT_PCL_VERSION;
+
   const map: Record<string, string> = {
     "{date}": formatDate(now),
     "{time}": formatTime(now),
@@ -31,6 +44,7 @@ export function replaceCustomHomeTags(source: string, ctx: ReplaceTagContext = {
     "{name}": ctx.name ?? ctx.user ?? "",
     "{path}": ctx.path ?? "",
     "{minecraft}": ctx.minecraft ?? "",
+    "{pcl_version}": pclVersion,
   };
 
   let result = source;
@@ -39,5 +53,29 @@ export function replaceCustomHomeTags(source: string, ctx: ReplaceTagContext = {
       result = result.split(token).join(value);
     }
   }
+
+  // {variable:name} and {variable:name:default}
+  result = result.replace(
+    /\{variable:([^}:]+)(?::([^}]*))?\}/g,
+    (_full, name: string, fallback?: string) => {
+      const key = String(name ?? "").trim();
+      if (!key) return fallback ?? "";
+      if (Object.prototype.hasOwnProperty.call(variables, key)) {
+        return variables[key] ?? "";
+      }
+      return fallback ?? "";
+    },
+  );
+
+  // {setup:key} — mapped subset only; unknown → empty
+  result = result.replace(/\{setup:([^}]+)\}/g, (_full, key: string) => {
+    const k = String(key ?? "").trim();
+    if (!k) return "";
+    if (Object.prototype.hasOwnProperty.call(setup, k)) {
+      return setup[k] ?? "";
+    }
+    return "";
+  });
+
   return result;
 }

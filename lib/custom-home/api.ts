@@ -132,3 +132,52 @@ export async function openExternalUrl(url: string): Promise<void> {
   }
   window.open(url, "_blank", "noopener,noreferrer");
 }
+
+export type HomepageVariable = {
+  name: string;
+  value: string;
+  updatedAt?: number;
+};
+
+/** Read one persisted homepage variable (`HomepageValue.db`). */
+export async function homepageValueGet(name: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<string | null>("homepage_value_get", { name });
+  } catch {
+    return null;
+  }
+}
+
+/** Read all persisted homepage variables as a name→value map. */
+export async function homepageValueGetAll(): Promise<Record<string, string>> {
+  if (!isTauriRuntime()) return {};
+  try {
+    const rows = await invoke<HomepageVariable[]>("homepage_value_get_all");
+    const map: Record<string, string> = {};
+    for (const row of rows ?? []) {
+      if (row?.name) map[row.name] = row.value ?? "";
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+/** Persist a homepage variable. */
+export async function homepageValueSet(name: string, value: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Homepage variables require the desktop launcher");
+  }
+  await invoke("homepage_value_set", { name, value });
+}
+
+/** Delete a homepage variable. */
+export async function homepageValueDelete(name: string): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>("homepage_value_delete", { name });
+  } catch {
+    return false;
+  }
+}

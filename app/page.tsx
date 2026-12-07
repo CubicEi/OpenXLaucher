@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowDown,
@@ -40,7 +39,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useHomePageSnap } from "@/hooks/use-home-page-snap";
 import { useInstancePath } from "@/hooks/use-instance-path";
 import type { Account } from "@/types";
 import {
@@ -128,14 +126,8 @@ export default function Home() {
     navigateWithMainTransition(router, SELECT_VERSION_PATH);
   };
 
-  const homeSnapRef = useRef<HTMLDivElement>(null);
-  useHomePageSnap(homeSnapRef);
-
   return (
-    <div
-      ref={homeSnapRef}
-      className="home-page-snap h-full overflow-y-auto overscroll-y-contain"
-    >
+    <div className="home-page-snap h-full overflow-y-auto overscroll-y-contain">
       <div className="relative flex min-h-full snap-start snap-always flex-col">
         <PageEnter
           stagger

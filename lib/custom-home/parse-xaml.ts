@@ -10,6 +10,7 @@ const PARSER = new XMLParser({
   processEntities: true,
   ignoreDeclaration: true,
   ignorePiTags: true,
+  // Lenient: keep text nodes; do not abort on uncommon structures.
   isArray: (_name, _jpath, _isLeafNode, isAttribute) => !isAttribute,
 });
 
@@ -17,9 +18,17 @@ function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+/** Strip common XAML noise that can break strict XML (unpaired ampersands in text are rare). */
+function sanitizeXamlFragment(xml: string): string {
+  return stripBom(xml)
+    .replace(/\r\n/g, "\n")
+    // Drop XML namespace declarations that are noise for our AST (keep local names).
+    .replace(/\sxmlns(?::\w+)?="[^"]*"/g, "");
+}
+
 /** Wrap multi-root PCL fragments so the XML parser has a single root. */
 function ensureSingleRoot(xml: string): string {
-  const trimmed = stripBom(xml).trim();
+  const trimmed = sanitizeXamlFragment(xml).trim();
   if (!trimmed) return "<OpenXCustomHomeRoot />";
   if (/^<\?xml/i.test(trimmed)) {
     const withoutDecl = trimmed.replace(/^<\?xml[\s\S]*?\?>\s*/i, "");
@@ -63,8 +72,16 @@ function convertNode(tag: string, value: unknown): XamlNode[] {
       text = text ? `${text}${chunk}` : chunk;
       continue;
     }
+    // Skip attribute-like object values that slipped through.
     if (childValue != null && typeof childValue === "object") {
-      children.push(...convertNode(childKey, childValue));
+      try {
+        children.push(...convertNode(childKey, childValue));
+      } catch {
+        // Soft-load: skip a broken subtree, keep siblings.
+        if (process.env.NODE_ENV === "development") {
+          console.debug("[custom-home] skip broken node", childKey);
+        }
+      }
     }
   }
 
@@ -95,9 +112,7 @@ function convertRoot(parsed: unknown): XamlNode[] {
   }
   if (typeof wrapped !== "object" || wrapped == null) return [];
   if (Array.isArray(wrapped)) {
-    return wrapped.flatMap((item, index) =>
-      convertNode(`Item${index}`, item),
-    );
+    return wrapped.flatMap((item, index) => convertNode(`Item${index}`, item));
   }
   return Object.entries(wrapped as Record<string, unknown>).flatMap(([tag, value]) =>
     convertNode(tag, value),
@@ -120,6 +135,7 @@ export function isWhitelistedXamlTag(tag: string): boolean {
   return WHITELIST.has(name);
 }
 
+/** Tags we know how to render with dedicated UI (others soft-pass children / empty). */
 const WHITELIST = new Set(
   [
     "StackPanel",
@@ -141,5 +157,11 @@ const WHITELIST = new Set(
     "CustomEventService.Events",
     "CustomEventCollection",
     "CustomEvent",
+    // Soft layout shells
+    "ScrollViewer",
+    "Border",
+    "DockPanel",
+    "WrapPanel",
+    "Canvas",
   ].map((t) => t.toLowerCase()),
 );

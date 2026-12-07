@@ -405,7 +405,6 @@ a[href],
 /* 首页双页纵向 scroll-snap：mandatory + 子项 snap-always，减少停在两页中间 */
 .home-page-snap {
   scroll-snap-type: y mandatory;
-  scroll-behavior: auto;
   scroll-padding-block: 0;
   overscroll-behavior-y: contain;
 }
