@@ -277,7 +277,6 @@ export function validateThemeManifest(
   } else {
     const appEngineReq =
       (typeof value.engines.openxlauncher === "string" && value.engines.openxlauncher) ||
-      (typeof value.engines.rtlauncher === "string" && value.engines.rtlauncher) ||
       (typeof (value.engines as { OpenXLauncher?: unknown }).OpenXLauncher === "string" &&
         (value.engines as { OpenXLauncher: string }).OpenXLauncher) ||
       "";
@@ -285,7 +284,6 @@ export function validateThemeManifest(
       if (!satisfiesVersionRange(host.appVersion, appEngineReq)) {
         pushIssue(issues, "THEME_APP_INCOMPATIBLE", "engines.openxlauncher", "OpenXLauncher version is outside the supported range.");
       }
-      // Normalize legacy keys onto openxlauncher for downstream consumers.
       (value.engines as { openxlauncher: string }).openxlauncher = appEngineReq;
     }
     if (requireString(value.engines.themeApi, "engines.themeApi", issues)) {

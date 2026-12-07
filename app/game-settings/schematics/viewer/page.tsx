@@ -192,7 +192,7 @@ function SchematicViewerPageContent() {
   const [parseNotice, setParseNotice] = useState<string | null>(null);
   const [regionView, setRegionView] = useState<"merge" | number>("merge");
   const [regionNames, setRegionNames] = useState<string[]>([]);
-  const expectAutoOpen = !!(searchParams.get("path") || searchParams.get("k"));
+  const expectAutoOpen = !!searchParams.get("path");
   const [isAutoOpening, setIsAutoOpening] = useState(expectAutoOpen);
   const returnRoute = schematicViewerBackRoute(searchParams.get("from"));
 
@@ -660,9 +660,8 @@ function SchematicViewerPageContent() {
 
     const pathParam = searchParams.get("path");
     const nameParam = searchParams.get("name");
-    const keyParam = searchParams.get("k");
 
-    if (!pathParam && !keyParam) {
+    if (!pathParam) {
       setIsAutoOpening(false);
       return;
     }
@@ -670,47 +669,19 @@ function SchematicViewerPageContent() {
     (async () => {
       setIsAutoOpening(true);
       try {
-        if (pathParam) {
-          const b64 = await invoke<string>("read_file_base64", { path: pathParam });
-          const buffer = base64ToArrayBuffer(b64);
-          const fileName = nameParam || pathParam.split(/[\\/]/).pop() || "schematic";
-          const ok = await processFileBuffer(buffer, fileName);
-          if (!ok) {
-            setAutoLoadError((prev) =>
-              prev ||
-              L({
-                "zh-CN": `无法从路径加载：${pathParam}`,
-                "en-US": `Could not load schematic from: ${pathParam}`,
-              }),
-            );
-          }
-          return;
-        }
-
-        const raw = sessionStorage.getItem(keyParam!);
-        if (!raw) {
-          setAutoLoadError(
+        const b64 = await invoke<string>("read_file_base64", { path: pathParam });
+        const buffer = base64ToArrayBuffer(b64);
+        const fileName = nameParam || pathParam.split(/[\\/]/).pop() || "schematic";
+        const ok = await processFileBuffer(buffer, fileName);
+        if (!ok) {
+          setAutoLoadError((prev) =>
+            prev ||
             L({
-              "zh-CN": "会话数据已失效，请从原理图列表重新打开",
-              "en-US": "Session data expired — reopen from the schematics list",
+              "zh-CN": `无法从路径加载：${pathParam}`,
+              "en-US": `Could not load schematic from: ${pathParam}`,
             }),
           );
-          return;
         }
-        const obj = JSON.parse(raw);
-        if (!obj?.b64 || !obj?.name) {
-          setAutoLoadError(
-            L({
-              "zh-CN": "会话数据不完整",
-              "en-US": "Incomplete session payload",
-            }),
-          );
-          return;
-        }
-        await processFileBuffer(base64ToArrayBuffer(obj.b64), obj.name);
-        try {
-          sessionStorage.removeItem(keyParam!);
-        } catch {}
       } catch (e) {
         console.error("[schematic-viewer] auto load failed:", e);
         setAutoLoadError(e instanceof Error ? e.message : String(e));

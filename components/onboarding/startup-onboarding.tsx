@@ -38,7 +38,6 @@ import {
   versionToLaunchConfig,
   type ParsedVersion,
 } from "@/lib/parsed-version";
-import { readMigratedLocalStorage } from "@/lib/storage-migrate";
 import { cn } from "@/lib/utils";
 import type { InstanceData } from "@/types";
 
@@ -52,11 +51,10 @@ const STEP_LABEL_KEYS: Record<Step, TranslationKey> = {
 };
 
 const ACCOUNT_STORAGE_KEY = "openx_accounts";
-const ACCOUNT_LEGACY_KEYS = ["rtl_accounts"] as const;
 
 function hasStoredAccounts(): boolean {
   try {
-    const raw = readMigratedLocalStorage(ACCOUNT_STORAGE_KEY, ACCOUNT_LEGACY_KEYS);
+    const raw = window.localStorage.getItem(ACCOUNT_STORAGE_KEY);
     if (!raw) return false;
     const list = JSON.parse(raw) as unknown[];
     return Array.isArray(list) && list.length > 0;
@@ -111,7 +109,7 @@ export function StartupOnboarding() {
       return;
     }
     if (hasStoredAccounts()) {
-      // 已有账户（含旧版迁来）：不打扰，直接标记完成
+      // 已有账户：不打扰，直接标记完成
       markOnboardingComplete();
       setBootstrapped(true);
       return;

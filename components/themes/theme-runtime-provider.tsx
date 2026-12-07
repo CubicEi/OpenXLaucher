@@ -504,17 +504,9 @@ function ConnectedThemeRuntimeProvider({ children }: { children: ReactNode }) {
 
 function createThemeSettingsService(themeId: string): ThemeSettingsService {
   const key = `openxlauncher:theme-settings:${themeId}`;
-  const legacyKey = `rtlauncher:theme-settings:${themeId}`;
   const listeners = new Set<(value: JsonValue) => void>();
   const read = (): JsonValue => {
-    let stored = localStorage.getItem(key);
-    if (stored == null) {
-      const legacy = localStorage.getItem(legacyKey);
-      if (legacy != null) {
-        localStorage.setItem(key, legacy);
-        stored = legacy;
-      }
-    }
+    const stored = localStorage.getItem(key);
     return stored ? JSON.parse(stored) as JsonValue : {};
   };
   return {

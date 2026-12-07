@@ -32,7 +32,6 @@ import {
   type ThirdPartyAccountList,
   type DeviceCodeInfo,
 } from "@/lib/auth";
-import { readMigratedLocalStorage } from "@/lib/storage-migrate";
 import {
   MS_LAUNCH_DEVICE_CODE_BUDGET_MS,
   MS_LAUNCH_SILENT_REFRESH_BUDGET_MS,
@@ -89,7 +88,7 @@ type AccountContextType = {
   forcedMicrosoftLoginMessage: string | null;
   /** 清理强制微软登录的 DeviceCode 状态（登录对话框关闭时调用）*/
   clearForcedMicrosoftDeviceCode: () => void;
-  /** 手动打开登录对话框（AccountSwitcher 里"添加账户"按钮点下时设为 true；关闭时设为 false） */
+  /** 手动打开登录对话框（档案页「添加账户」等入口设为 true；关闭时设为 false） */
   manualLoginOpen: boolean;
   setManualLoginOpen: (open: boolean) => void;
   /** 正版账号启动游戏前：刷新或引导重新登录以取得 Minecraft 令牌 */
@@ -113,12 +112,10 @@ const AUTH_TYPE_LABELS: Record<AuthType, string> = {
 
 const STORAGE_KEY_PROFILES = "openx_accounts";
 const STORAGE_KEY_SELECTED = "openx_selected_account_id";
-const LEGACY_STORAGE_KEY_PROFILES = ["rtl_accounts"] as const;
-const LEGACY_STORAGE_KEY_SELECTED = ["rtl_selected_account_id"] as const;
 
 function loadProfiles(): Account[] {
   try {
-    const raw = readMigratedLocalStorage(STORAGE_KEY_PROFILES, LEGACY_STORAGE_KEY_PROFILES);
+    const raw = window.localStorage.getItem(STORAGE_KEY_PROFILES);
     if (raw) {
       const list = JSON.parse(raw) as Account[];
       return list.map((p) => ({
@@ -132,7 +129,7 @@ function loadProfiles(): Account[] {
 
 function loadSelectedId(): string | null {
   try {
-    return readMigratedLocalStorage(STORAGE_KEY_SELECTED, LEGACY_STORAGE_KEY_SELECTED);
+    return window.localStorage.getItem(STORAGE_KEY_SELECTED);
   } catch {}
   return null;
 }
@@ -1200,7 +1197,7 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
       {children}
       {/*
         🔴 关键修复：LoginDialog 直接放在 AccountProvider 内全局渲染，
-        不再依赖 AccountSwitcher 是否被用户打开过！
+        不再依赖档案页是否被用户打开过！
         - forcedMicrosoftLoginMode=true → 正版启动前令牌失效提示（锁定 microsoft tab，可关闭）
         - manualLoginOpen=true         → 用户点了"添加账户"按钮的普通模式
         两者只要有一个是 true，就显示 LoginDialog。

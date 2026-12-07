@@ -19,14 +19,14 @@ pub struct JavaInstallationInfo {
 fn config_dir() -> String {
     #[cfg(target_os = "macos")]
     let dir = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         format!("{}/Library/Application Support/OpenXLauncher/config", home)
     };
 
     #[cfg(target_os = "linux")]
     let dir = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         crate::app_paths::linux_config_dir()
             .to_string_lossy()
             .to_string()
@@ -470,7 +470,7 @@ pub fn get_launcher_paths_config() -> LauncherPathsConfig {
 pub fn get_java_download_dir() -> Result<String, String> {
     #[cfg(target_os = "macos")]
     let dir = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         format!("{}/Library/Application Support/OpenXLauncher/java", home)
     };

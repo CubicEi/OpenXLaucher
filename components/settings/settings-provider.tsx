@@ -45,8 +45,6 @@ export interface BackgroundConfig {
   imageObjectUrl?: string;
   /** 内存中的图片数据，持久化写入 IndexedDB */
   imageBlob?: Blob;
-  /** @deprecated 旧版 localStorage 内联数据，加载后会迁移 */
-  imageDataUrl?: string;
   /**
    * 压缩 JPEG data URL，仅写入 localStorage，供硬刷新首帧同步绘制。
    * 完整原图仍在 IndexedDB。
@@ -146,17 +144,6 @@ export const BG_OPACITY_MIN = 0;
 export const BG_OPACITY_MAX = 100;
 
 export const SETTINGS_STORAGE_KEY = "openxlauncher:settings:v4";
-const LEGACY_STORAGE_KEYS = [
-  "openxlauncher:settings:v3",
-  "rtlauncher:settings:v4",
-  "rtlauncher:settings:v3",
-] as const;
-
-type LegacySettings = {
-  general?: Partial<GeneralSettings>;
-  download?: Partial<DownloadSettings>;
-  appearance?: Partial<Omit<AppearanceSettings, "themeId">>;
-};
 
 export function clampDownloadSettings(download: Partial<DownloadSettings> | undefined): DownloadSettings {
   let workersPerFile = download?.workersPerFile ?? DEFAULT_SETTINGS.download.workersPerFile;
@@ -176,25 +163,6 @@ export function clampDownloadSettings(download: Partial<DownloadSettings> | unde
     maxTotalWorkers = workersPerFile;
   }
   return { workersPerFile, maxTotalWorkers };
-}
-
-export function migrateSettingsV3(settings: LegacySettings): Partial<LauncherSettings> {
-  return {
-    ...settings,
-    appearance: {
-      ...DEFAULT_SETTINGS.appearance,
-      ...(settings.appearance ?? {}),
-      background: {
-        ...DEFAULT_SETTINGS.appearance.background,
-        ...(settings.appearance?.background ?? {}),
-      },
-      customHome: {
-        ...DEFAULT_SETTINGS.appearance.customHome,
-        ...((settings.appearance as Partial<AppearanceSettings> | undefined)?.customHome ?? {}),
-      },
-      themeId: "builtin.default",
-    },
-  } as Partial<LauncherSettings>;
 }
 
 function isAppLanguage(value: unknown): value is AppLanguage {
@@ -277,25 +245,9 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
       };
 
       try {
-        const current = localStorage.getItem(SETTINGS_STORAGE_KEY);
-        let legacyRaw: string | null = null;
-        let legacyKey: string | null = null;
-        if (!current) {
-          for (const key of LEGACY_STORAGE_KEYS) {
-            const value = localStorage.getItem(key);
-            if (value != null) {
-              legacyRaw = value;
-              legacyKey = key;
-              break;
-            }
-          }
-        }
-        const raw = current ?? legacyRaw;
+        const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (raw) {
-          const stored = JSON.parse(raw) as Partial<LauncherSettings>;
-          const parsed = legacyKey?.endsWith(":v3")
-            ? migrateSettingsV3(stored as LegacySettings)
-            : stored;
+          const parsed = JSON.parse(raw) as Partial<LauncherSettings>;
           merged = {
             general: {
               ...DEFAULT_SETTINGS.general,

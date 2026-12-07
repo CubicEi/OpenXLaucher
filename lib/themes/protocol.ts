@@ -67,8 +67,6 @@ export interface ThemeAuthor {
 
 export interface ThemeEngineRequirements {
   openxlauncher: string;
-  /** @deprecated Prefer `openxlauncher`. Accepted when loading legacy themes. */
-  rtlauncher?: string;
   themeApi: string;
   themeUi?: string;
 }

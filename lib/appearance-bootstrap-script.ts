@@ -5,14 +5,7 @@
 export const APPEARANCE_BOOTSTRAP_SCRIPT = `(function(){
   try {
     var KEY = "openxlauncher:settings:v4";
-    var LEGACY = ["openxlauncher:settings:v3","rtlauncher:settings:v4","rtlauncher:settings:v3"];
     var raw = localStorage.getItem(KEY);
-    if (!raw) {
-      for (var i = 0; i < LEGACY.length; i++) {
-        raw = localStorage.getItem(LEGACY[i]);
-        if (raw) break;
-      }
-    }
     var appearance = {};
     var lang = null;
     var themeId = "builtin.default";
@@ -73,7 +66,6 @@ export const APPEARANCE_BOOTSTRAP_SCRIPT = `(function(){
     var pageBg = appearance.background;
     var syncBg =
       (pageBg && pageBg.bootstrapDataUrl && String(pageBg.bootstrapDataUrl)) ||
-      (pageBg && pageBg.imageDataUrl && String(pageBg.imageDataUrl)) ||
       "";
     if (syncBg && syncBg.length > 0 && syncBg.length < 400000) {
       root.style.setProperty("--app-bg", "url(" + JSON.stringify(syncBg) + ")");

@@ -87,15 +87,7 @@ function storageKey(themeId: string, key: string): string {
 }
 
 function readThemeStorage(storage: Storage, themeId: string, key: string): string | null {
-  const next = storageKey(themeId, key);
-  const current = storage.getItem(next);
-  if (current != null) return current;
-  const legacy = storage.getItem(`rtlauncher:theme:${themeId}:${key}`);
-  if (legacy != null) {
-    storage.setItem(next, legacy);
-    return legacy;
-  }
-  return null;
+  return storage.getItem(storageKey(themeId, key));
 }
 
 export function createThemeSDK(

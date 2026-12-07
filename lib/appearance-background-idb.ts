@@ -111,8 +111,6 @@ export type HydratedBackgroundConfig = {
   imageObjectUrl?: string;
   /** 内存中的 Blob，用于持久化；不写入 localStorage */
   imageBlob?: Blob;
-  /** @deprecated 仅从旧版 localStorage 读取时短暂存在 */
-  imageDataUrl?: string;
   /** 同步首帧预览，保留在 localStorage */
   bootstrapDataUrl?: string;
   hasStoredImage?: boolean;
@@ -134,27 +132,6 @@ export function revokeBackgroundObjectUrl(url: string | undefined): void {
 export async function hydrateBackgroundConfig(
   bg: HydratedBackgroundConfig,
 ): Promise<HydratedBackgroundConfig> {
-  const legacyInline = bg.imageDataUrl?.length ? bg.imageDataUrl : undefined;
-
-  if (legacyInline) {
-    try {
-      const blob = dataUrlToBlob(legacyInline);
-      await setBackgroundImageBlob(blob);
-      const imageObjectUrl = createBackgroundObjectUrl(blob);
-      return {
-        opacity: bg.opacity,
-        blur: bg.blur,
-        hasStoredImage: true,
-        imageObjectUrl,
-        imageBlob: blob,
-        bootstrapDataUrl: bg.bootstrapDataUrl,
-      };
-    } catch (e) {
-      console.warn("[settings] 迁移背景图到 IndexedDB 失败", e);
-      return { opacity: bg.opacity, blur: bg.blur, hasStoredImage: false };
-    }
-  }
-
   if (bg.hasStoredImage) {
     const blob = await getBackgroundImageBlob();
     if (blob) {

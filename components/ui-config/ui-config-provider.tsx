@@ -8,7 +8,6 @@ import React, {
   useState,
 } from "react";
 import type { SidebarTabConfig, UIConfig } from "@/types";
-import { readMigratedLocalStorage } from "@/lib/storage-migrate";
 
 /** 默认侧边栏标签页配置 */
 const DEFAULT_SIDEBAR_TABS: SidebarTabConfig[] = [
@@ -58,7 +57,7 @@ export function UIConfigProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     const init = async () => {
       try {
-        const saved = readMigratedLocalStorage("openx-ui-config", ["rtl-ui-config"]);
+        const saved = window.localStorage.getItem("openx-ui-config");
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed.sidebarTabs && Array.isArray(parsed.sidebarTabs)) {

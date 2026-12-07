@@ -1,22 +1,6 @@
 use crate::handler::config::get_launcher_paths_config;
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
 use tauri::AppHandle;
-
-struct ActiveTaskInfo {
-    cancel: Arc<AtomicBool>,
-    #[allow(dead_code)]
-    mc_version: String,
-    #[allow(dead_code)]
-    minecraft_path: PathBuf,
-}
-
-fn active_tasks() -> &'static Mutex<HashMap<u64, ActiveTaskInfo>> {
-    static INSTANCE: OnceLock<Mutex<HashMap<u64, ActiveTaskInfo>>> = OnceLock::new();
-    INSTANCE.get_or_init(|| Mutex::new(HashMap::new()))
-}
 
 /// 获取平台默认游戏目录（作为 get_minecraft_dir 的回退值）。
 /// Windows 便携版统一使用 exe 旁 `.minecraft`，不回落 APPDATA。
@@ -62,15 +46,5 @@ pub async fn download_patcher(
 
 #[tauri::command]
 pub async fn cancel_download(taskId: u64) -> Result<(), String> {
-    match crate::downloader::version_install::cancel_by_task_id(taskId) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // Fall back to legacy active_tasks map (in-flight pre-migration tasks).
-            let tasks = active_tasks().lock().map_err(|e| e.to_string())?;
-            if let Some(info) = tasks.get(&taskId) {
-                info.cancel.store(true, Ordering::SeqCst);
-            }
-            Ok(())
-        }
-    }
+    crate::downloader::version_install::cancel_by_task_id(taskId)
 }

@@ -68,11 +68,6 @@ export const STORAGE_KEYS = {
   THEME: "theme",
 } as const;
 
-/** Legacy localStorage keys kept for one-time migration reads. */
-export const LEGACY_STORAGE_KEYS = {
-  CURRENT_VIEW: "rtl-currentView",
-} as const;
-
 /**
  * Z-index 层级
  */

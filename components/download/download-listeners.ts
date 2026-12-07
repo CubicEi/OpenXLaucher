@@ -811,34 +811,6 @@ export async function setupAllDownloadListeners(
             );
           }
 
-          const afterBindDownload = next.some((t) => t.taskId === download_task_id);
-          const afterBindInstall = next.some((t) => t.taskId === install_task_id);
-
-          // Legacy single-placeholder path: adopt download placeholder, create install row.
-          if (!afterBindDownload) {
-            const legacyPending = next.filter(
-              (t) =>
-                isUnboundClientPlaceholder(t) &&
-                !t.role &&
-                (t.status === "downloading" || t.status === "queued" || t.status === "cancelled")
-            );
-            if (legacyPending.length === 1) {
-              const target = legacyPending[0];
-              next = next.map((t) =>
-                t === target
-                  ? {
-                      ...t,
-                      taskId: download_task_id,
-                      sessionId: session_id,
-                      role: "download" as const,
-                      progressMode: "percent" as const,
-                      label: downloadTaskLabel(display_name) || t.label,
-                    }
-                  : t
-              );
-            }
-          }
-
           const ensureDownload = next.some((t) => t.taskId === download_task_id);
           const ensureInstall = next.some((t) => t.taskId === install_task_id);
           const startedAt = Date.now();
@@ -888,7 +860,7 @@ export async function setupAllDownloadListeners(
               },
               ...next,
             ];
-          } else if (afterBindInstall || ensureInstall) {
+          } else if (ensureInstall) {
             next = next.map((t) =>
               t.taskId === install_task_id
                 ? {

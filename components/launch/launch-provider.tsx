@@ -20,7 +20,6 @@ import {
   launchTraceError,
   launchTraceWarn,
 } from "@/lib/launch-trace-log";
-import { readMigratedLocalStorage } from "@/lib/storage-migrate";
 import { log4jParser } from "@/components/launch/log4j-progress-parser";
 import { useI18n } from "@/components/i18n/use-i18n";
 import { useCornerNotice } from "@/components/global/corner-notice";
@@ -234,9 +233,9 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     let savedConfig: Partial<LaunchConfig> = {};
     try {
-      const saved = readMigratedLocalStorage("openx-launch-config", ["rtl-launch-config"]);
+      const saved = window.localStorage.getItem("openx-launch-config");
       if (saved) savedConfig = JSON.parse(saved);
-      const savedTime = readMigratedLocalStorage("openx-last-launch-time", ["rtl-last-launch-time"]);
+      const savedTime = window.localStorage.getItem("openx-last-launch-time");
       if (savedTime) setLastLaunchTime(savedTime);
     } catch { /* ignore */ }
 

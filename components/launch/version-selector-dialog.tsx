@@ -12,10 +12,6 @@ import {
 import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
 
 interface VersionSelectorDialogProps {
-  /** @deprecated Dialog open state is unused; navigation replaces the dialog. */
-  open?: boolean;
-  /** @deprecated Dialog open state is unused; navigation replaces the dialog. */
-  onOpenChange?: (open: boolean) => void;
   compact?: boolean;
   className?: string;
 }
