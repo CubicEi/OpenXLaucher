@@ -123,6 +123,31 @@ export async function minecraftNewsFetch(limit = 20): Promise<MinecraftNewsEntry
   return normalizeNews(raw);
 }
 
+export type CustomHomeHelpResult = {
+  title: string;
+  xaml: string;
+  /** Remote XAML URL or local absolute path (for relative images). */
+  source?: string | null;
+};
+
+/** Load a PCL help / independent page (JSON meta + sibling XAML). */
+export async function customHomeFetchHelp(
+  pathOrUrl: string,
+): Promise<CustomHomeHelpResult> {
+  if (!isTauriRuntime()) {
+    throw new Error("Help pages require the desktop launcher");
+  }
+  const raw = await invoke<CustomHomeHelpResult>("custom_home_fetch_help", {
+    pathOrUrl,
+    path_or_url: pathOrUrl,
+  });
+  return {
+    title: raw?.title ?? "",
+    xaml: raw?.xaml ?? "",
+    source: raw?.source ?? null,
+  };
+}
+
 /** Open URL / path with system handler. */
 export async function openExternalUrl(url: string): Promise<void> {
   if (!url.trim()) return;

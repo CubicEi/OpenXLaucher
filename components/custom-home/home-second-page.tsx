@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, ExternalLink, Globe, Loader2, RefreshCw } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MinecraftNewsPanel } from "@/components/custom-home/minecraft-news-panel";
 import { XamlRenderer } from "@/components/custom-home/xaml-renderer";
+import { useOptionalIndependentPage } from "@/components/custom-home/independent-page";
 import {
   customHomeImageBaseDir,
   useCustomHomeContent,
@@ -62,6 +63,7 @@ export function HomeSecondPage({ className }: { className?: string }) {
   const { startCustomDownload } = useDownloadManager();
   const customHome =
     settings.appearance.customHome ?? DEFAULT_SETTINGS.appearance.customHome;
+  const independentPage = useOptionalIndependentPage();
   const [refreshToken, setRefreshToken] = useState(0);
   const [popup, setPopup] = useState<{ title: string; body: string } | null>(null);
   const [pendingOpenFile, setPendingOpenFile] = useState<string | null>(null);
@@ -375,6 +377,28 @@ export function HomeSecondPage({ className }: { className?: string }) {
             navigateWithMainTransition(router, route);
             break;
           }
+          case "打开帮助":
+          case "独立页面": {
+            const target = data.trim();
+            if (!target) break;
+            if (!independentPage) {
+              if (process.env.NODE_ENV === "development") {
+                console.debug("[custom-home] independent page host missing");
+              }
+              break;
+            }
+            try {
+              await independentPage.openHelp(target, replaceCtx);
+            } catch (e) {
+              pushNotice({
+                message: `${t("home.customHome.independentLoadFailed")}: ${
+                  e instanceof Error ? e.message : String(e)
+                }`,
+                variant: "error",
+              });
+            }
+            break;
+          }
           default:
             break;
         }
@@ -382,8 +406,10 @@ export function HomeSecondPage({ className }: { className?: string }) {
     },
     [
       config.minecraftVersion,
+      independentPage,
       launchGame,
       pushNotice,
+      replaceCtx,
       requestRefresh,
       resolveDownloadDirectory,
       router,
@@ -392,6 +418,12 @@ export function HomeSecondPage({ className }: { className?: string }) {
       updateConfig,
     ],
   );
+
+  useEffect(() => {
+    if (!independentPage) return;
+    independentPage.setEventDispatcher(dispatchEvents);
+    return () => independentPage.setEventDispatcher(null);
+  }, [dispatchEvents, independentPage]);
 
   const confirmOpenFile = async () => {
     const path = pendingOpenFile;
@@ -431,14 +463,19 @@ export function HomeSecondPage({ className }: { className?: string }) {
   };
 
   const showXaml = customHome.source !== "none";
+  const hideSideColumn = Boolean(independentPage?.isOpen);
 
   return (
     <section
       className={cn(
-        "grid min-h-full grid-cols-1 gap-4 p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] md:gap-5 md:p-5",
+        "grid min-h-full grid-cols-1 gap-4 p-4 md:gap-5 md:p-5",
+        hideSideColumn
+          ? "md:grid-cols-1"
+          : "md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]",
         className,
       )}
     >
+      {!hideSideColumn ? (
       <aside className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm">
         <div className="flex items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -480,6 +517,7 @@ export function HomeSecondPage({ className }: { className?: string }) {
           </Button>
         </div>
       </aside>
+      ) : null}
 
       <div className="flex min-h-0 flex-col rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm">
         {showXaml ? (

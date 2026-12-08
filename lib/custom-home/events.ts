@@ -140,6 +140,8 @@ export const SUPPORTED_EVENT_TYPES = new Set([
   "刷新主页",
   "刷新页面",
   "切换页面",
+  "打开帮助",
+  "独立页面",
   "修改变量",
   "写入变量",
   "内存优化",

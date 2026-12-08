@@ -458,7 +458,11 @@
       "newsLoading": "正在获取新闻…",
       "newsError": "无法获取 Minecraft 新闻",
       "newsEmpty": "暂无新闻",
-      "retry": "重试"
+      "retry": "重试",
+      "independentPage": "独立页面",
+      "independentBack": "返回",
+      "independentLoading": "正在加载独立页面…",
+      "independentLoadFailed": "无法打开独立页面"
     }
   },
   "settings": {

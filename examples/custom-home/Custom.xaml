@@ -42,6 +42,14 @@
         EventData="https://www.minecraft.net" />
 
       <local:MyListItem Margin="0,4,0,0"
+        Logo="pack://application:,,,/images/Blocks/Bookshelf.png"
+        Title="打开独立页面示例"
+        Info="隐藏左侧栏，全宽显示帮助 XAML"
+        Type="Clickable"
+        EventType="打开帮助"
+        EventData="https://mcnews.meloong.com/VersionArchiveList.json" />
+
+      <local:MyListItem Margin="0,4,0,0"
         Logo="pack://application:,,,/images/Blocks/Anvil.png"
         Title="仅展示项"
         Info="Type 未设为 Clickable 时不可点" />

@@ -21,6 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { useCornerNotice } from "@/components/global/corner-notice";
 import { fadeSlideUp } from "@/lib/motion";
 import { useDownloadManager } from "@/components/download/download-provider";
 
@@ -94,9 +95,9 @@ export default function ModpackManagementPage() {
   const [installStatus, setInstallStatus] = useState<InstallStatus>({ kind: "idle" });
   const [selectedFromCache, setSelectedFromCache] = useState<CachedModpackEntry | null>(null);
   const dropRef = useRef<HTMLDivElement | null>(null);
-  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [pendingDeleteEntry, setPendingDeleteEntry] = useState<CachedModpackEntry | null>(null);
   const [deletingCached, setDeletingCached] = useState(false);
+  const { pushNotice } = useCornerNotice();
 
   const refreshCache = useCallback(async () => {
     setCacheLoading(true);
@@ -292,14 +293,17 @@ export default function ModpackManagementPage() {
     try {
       setDeletingCached(true);
       await invoke("delete_cached_modpack_cmd", { fullPath: pendingDeleteEntry.full_path });
-      setMessage({
-        type: "success",
-        text: `已移入回收站：${pendingDeleteEntry.file_name}`,
+      pushNotice({
+        message: `已移入回收站：${pendingDeleteEntry.file_name}`,
+        variant: "success",
       });
       setPendingDeleteEntry(null);
       await refreshCache();
     } catch (err) {
-      setMessage({ type: "error", text: String(err) });
+      pushNotice({
+        message: String(err),
+        variant: "error",
+      });
     } finally {
       setDeletingCached(false);
     }
@@ -308,7 +312,6 @@ export default function ModpackManagementPage() {
   function resetAll() {
     setInstallStatus({ kind: "idle" });
     setSelectedFromCache(null);
-    setMessage(null);
   }
 
   // 按 MC 版本分组
@@ -635,13 +638,6 @@ export default function ModpackManagementPage() {
             ))}
           </div>
         </div>
-
-        {message && (
-          <div className="rounded-lg border bg-card/40 p-3 flex items-start gap-2">
-            <AlertCircle className="size-3.5 text-foreground shrink-0 mt-0.5" />
-            <p className="text-[11px] text-muted-foreground">{message.text}</p>
-          </div>
-        )}
       </div>
 
       <ConfirmDialog

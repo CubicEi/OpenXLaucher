@@ -413,6 +413,178 @@ pub async fn custom_home_fetch_remote(
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomHomeHelpResult {
+    pub title: String,
+    pub xaml: String,
+    /// Remote XAML URL or local XAML absolute path (for relative image resolve).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HelpMetaJson {
+    #[serde(default, alias = "Title")]
+    title: Option<String>,
+}
+
+fn help_title_from_json(body: &str) -> Option<String> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    serde_json::from_str::<HelpMetaJson>(trimmed)
+        .ok()
+        .and_then(|meta| meta.title)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Swap `.json` → `.xaml` while preserving query/hash (PCL help entry pair).
+fn json_url_to_xaml_url(url: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(url).map_err(|e| format!("无效的帮助 URL: {e}"))?;
+    let mut path = parsed.path().to_string();
+    let lower = path.to_ascii_lowercase();
+    if let Some(idx) = lower.rfind(".json") {
+        path.replace_range(idx..idx + 5, ".xaml");
+    } else if !lower.ends_with(".xaml") {
+        // Bare path: treat as JSON entry without extension → append .xaml for content.
+        if path.ends_with('/') {
+            return Err("帮助条目路径无效".to_string());
+        }
+        path.push_str(".xaml");
+    }
+    let mut out = parsed;
+    out.set_path(&path);
+    Ok(out.into())
+}
+
+fn json_path_to_xaml_path(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let lower = file_name.to_ascii_lowercase();
+    let xaml_name = if let Some(stripped) = lower.strip_suffix(".json") {
+        // Preserve original casing of the stem as much as practical.
+        let stem_len = stripped.len();
+        format!("{}.xaml", &file_name[..stem_len])
+    } else if lower.ends_with(".xaml") {
+        file_name
+    } else {
+        format!("{file_name}.xaml")
+    };
+    path.with_file_name(xaml_name)
+}
+
+/// Open a PCL-style help / independent page: JSON metadata + sibling XAML body.
+#[tauri::command]
+pub async fn custom_home_fetch_help(path_or_url: String) -> Result<CustomHomeHelpResult, String> {
+    let raw = path_or_url.trim();
+    if raw.is_empty() {
+        return Err("帮助条目路径不能为空".to_string());
+    }
+
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        let lower = raw.to_ascii_lowercase();
+        let is_direct_xaml = {
+            let path_lower = url::Url::parse(raw)
+                .map(|u| u.path().to_ascii_lowercase())
+                .unwrap_or_else(|_| lower.clone());
+            path_lower.ends_with(".xaml")
+        };
+
+        let (mut title, xaml_url) = if is_direct_xaml {
+            (String::new(), raw.to_string())
+        } else {
+            let json_url = raw.to_string();
+            let title = match pcl_get(&json_url).await {
+                Ok((status, body)) if status.is_success() => {
+                    help_title_from_json(&body).unwrap_or_default()
+                }
+                Ok((status, _)) => {
+                    log::warn!("[custom-home] help JSON HTTP {status} for {json_url}");
+                    String::new()
+                }
+                Err(e) => {
+                    log::warn!("[custom-home] help JSON fetch failed for {json_url}: {e}");
+                    String::new()
+                }
+            };
+            (title, json_url_to_xaml_url(&json_url)?)
+        };
+
+        let (status, xaml_body) = pcl_get(&xaml_url)
+            .await
+            .map_err(|e| format!("拉取帮助页面失败: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("拉取帮助页面失败: HTTP {status}"));
+        }
+        if xaml_body.trim().is_empty() {
+            return Err("帮助页面内容为空".to_string());
+        }
+
+        if title.is_empty() {
+            title = "帮助".to_string();
+        }
+
+        return Ok(CustomHomeHelpResult {
+            title,
+            xaml: xaml_body,
+            source: Some(xaml_url),
+        });
+    }
+
+    // Local path: resolve under portable data dir; JSON + sibling XAML.
+    let meta_path = resolve_local_homepage_path(raw)?;
+    let xaml_path = if meta_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("xaml"))
+        .unwrap_or(false)
+    {
+        meta_path.clone()
+    } else {
+        json_path_to_xaml_path(&meta_path)
+    };
+
+    let mut title = String::new();
+    if meta_path.is_file()
+        && meta_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("json"))
+            .unwrap_or(false)
+    {
+        if let Ok(body) = fs::read_to_string(&meta_path) {
+            title = help_title_from_json(&body).unwrap_or_default();
+        }
+    }
+
+    if !xaml_path.is_file() {
+        return Err(format!("帮助页面不存在: {}", xaml_path.display()));
+    }
+    let xaml = fs::read_to_string(&xaml_path).map_err(|e| format!("读取帮助页面失败: {e}"))?;
+    if xaml.trim().is_empty() {
+        return Err("帮助页面内容为空".to_string());
+    }
+    if title.is_empty() {
+        title = xaml_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("帮助")
+            .to_string();
+    }
+
+    Ok(CustomHomeHelpResult {
+        title,
+        xaml,
+        source: Some(xaml_path.to_string_lossy().to_string()),
+    })
+}
+
 /// Fetch Mojang launcher news JSON and return trimmed entries for the homepage fallback.
 #[tauri::command]
 pub async fn minecraft_news_fetch(limit: Option<u32>) -> Result<Vec<MinecraftNewsEntry>, String> {
@@ -533,6 +705,16 @@ mod tests {
         assert_eq!(a, portable_data_dir().join("Custom.xaml"));
         assert_eq!(a, b);
         assert_eq!(a, c);
+    }
+
+    #[test]
+    fn json_url_swaps_extension_keeps_query() {
+        let out = json_url_to_xaml_url("https://mcnews.meloong.com/VersionDetail.json?ver=26.3")
+            .unwrap();
+        assert_eq!(
+            out,
+            "https://mcnews.meloong.com/VersionDetail.xaml?ver=26.3"
+        );
     }
 
     #[test]

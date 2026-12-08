@@ -32,8 +32,8 @@ use downloader::download_runtime_config::{
 };
 use handler::custom_download::{cancel_custom_download, start_custom_download};
 use handler::custom_home::{
-    custom_home_default_local_path, custom_home_fetch_remote, custom_home_read_local,
-    minecraft_news_fetch,
+    custom_home_default_local_path, custom_home_fetch_help, custom_home_fetch_remote,
+    custom_home_read_local, minecraft_news_fetch,
 };
 use handler::homepage_value::{
     homepage_value_delete, homepage_value_get, homepage_value_get_all, homepage_value_set,
@@ -273,6 +273,7 @@ pub fn run() {
             custom_home_read_local,
             custom_home_default_local_path,
             custom_home_fetch_remote,
+            custom_home_fetch_help,
             minecraft_news_fetch,
             homepage_value_get,
             homepage_value_get_all,

@@ -229,6 +229,9 @@ const WHITELIST = new Set(
     "LineBreak",
     "Hyperlink",
     "Span",
+    "List",
+    "ListItem",
+    "TextBox",
     "#text",
   ].map((t) => t.toLowerCase()),
 );

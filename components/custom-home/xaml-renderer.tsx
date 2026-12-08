@@ -394,7 +394,7 @@ function ActionControl({
   onEvents?: XamlEventDispatcher;
   resources: XamlResourceBag;
 }) {
-  const attrs = resolveNodeAttrs(node.attrs, resources);
+  const attrs = resolveNodeAttrs(node.attrs, resources, node.tag);
   const resolvedNode: XamlNode = { ...node, attrs };
   const label = nodeText(resolvedNode) || attrs.ToolTip || "…";
   const style = xamlAttrsToStyle(attrs);
@@ -499,7 +499,7 @@ type RenderCtx = {
 function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
   const tag = node.tag;
   const lower = tag.toLowerCase();
-  const attrs = resolveNodeAttrs(node.attrs, ctx.resources);
+  const attrs = resolveNodeAttrs(node.attrs, ctx.resources, tag);
   const styledNode: XamlNode = { ...node, attrs };
   const style = xamlAttrsToStyle(attrs);
 
@@ -577,6 +577,79 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
           {attrs.Text ?? nodeText(styledNode)}
         </span>
       );
+    case "list": {
+      // TargetType List usually sets Margin="20,6,0,6" — nested lists accumulate indent.
+      const listStyle: CSSProperties = {
+        marginLeft: "1.25rem",
+        marginTop: "0.35rem",
+        marginBottom: "0.35rem",
+        ...style,
+      };
+      return (
+        <ul
+          key={key}
+          className="flex list-none flex-col gap-1"
+          style={listStyle}
+        >
+          {renderChildren(filterRenderableChildren(node))}
+        </ul>
+      );
+    }
+    case "listitem":
+      return (
+        <li key={key} className="flex items-start gap-2 text-sm" style={style}>
+          <span
+            className="mt-[0.55em] size-1.5 shrink-0 rounded-full bg-primary"
+            aria-hidden
+          />
+          <div className="min-w-0 flex-1 [&_p]:my-0">
+            {renderChildren(filterRenderableChildren(node))}
+          </div>
+        </li>
+      );
+    case "textbox": {
+      // PCL news: Style InlineCode / BlockCode — markdown-like chips (Template not ported).
+      const styleKey = (
+        parseStaticResourceKey(node.attrs.Style) ?? ""
+      ).toLowerCase();
+      const text = nodeText(styledNode);
+      if (styleKey === "inlinecode" || styleKey.includes("inline")) {
+        const inlineStyle: CSSProperties = { ...style };
+        delete inlineStyle.height;
+        delete inlineStyle.margin;
+        return (
+          <code
+            key={key}
+            className="mx-0.5 inline rounded-md border border-border/40 bg-muted/70 px-1.5 py-0.5 font-mono text-[0.85em] leading-none text-foreground"
+            style={inlineStyle}
+          >
+            {text}
+          </code>
+        );
+      }
+      if (styleKey === "blockcode" || styleKey.includes("block")) {
+        const blockStyle: CSSProperties = { ...style };
+        delete blockStyle.height;
+        return (
+          <pre
+            key={key}
+            className="my-2 overflow-x-auto whitespace-pre-wrap rounded-md border border-border/40 bg-muted/60 px-4 py-3 font-mono text-sm leading-relaxed text-foreground"
+            style={blockStyle}
+          >
+            {text}
+          </pre>
+        );
+      }
+      return (
+        <span
+          key={key}
+          className="inline rounded-md bg-muted/50 px-1 font-mono text-sm"
+          style={style}
+        >
+          {text}
+        </span>
+      );
+    }
     case "linebreak":
       return <br key={key} />;
     case "hyperlink": {

@@ -458,7 +458,11 @@
       "newsLoading": "Fetching news…",
       "newsError": "Could not fetch Minecraft news",
       "newsEmpty": "No news available",
-      "retry": "Retry"
+      "retry": "Retry",
+      "independentPage": "Independent page",
+      "independentBack": "Back",
+      "independentLoading": "Loading independent page…",
+      "independentLoadFailed": "Could not open independent page"
     }
   },
   "settings": {

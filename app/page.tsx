@@ -16,6 +16,7 @@ import { HOME_QUICK_ACCESS_ACTIONS } from "@/constants";
 import { SkinViewer3D } from "@/components/accounts/skin-viewer-3d";
 import { useAccountContext } from "@/components/accounts/account-provider";
 import { HomeSecondPage } from "@/components/custom-home/home-second-page";
+import { IndependentPageProvider } from "@/components/custom-home/independent-page";
 import { LaunchStatusBadge } from "@/components/launch/launch-status-badge";
 import { useLaunchContext } from "@/components/launch/launch-provider";
 import {
@@ -127,6 +128,7 @@ export default function Home() {
   };
 
   return (
+    <IndependentPageProvider>
     <div className="home-page-snap h-full overflow-y-auto overscroll-y-contain">
       <div className="relative flex min-h-full snap-start snap-always flex-col">
         <PageEnter
@@ -360,6 +362,7 @@ export default function Home() {
 
       <HomeSecondPage className="w-full snap-start snap-always scroll-mt-0" />
     </div>
+    </IndependentPageProvider>
   );
 }
 

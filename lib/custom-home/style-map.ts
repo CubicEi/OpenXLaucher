@@ -79,6 +79,64 @@ function mapAlignment(
   return style;
 }
 
+/**
+ * Convert WPF/PCL hex colors to CSS.
+ * WPF uses `#AARRGGBB` (or `#RGB` / `#RRGGBB`); CSS 8-digit hex is `#RRGGBBAA`.
+ * Passing WPF `#FF000000` (opaque black) through unchanged makes CSS treat it as
+ * transparent red (`#RRGGBBAA`), which hides TextBlock text on colored Borders.
+ */
+export function mapWpfColorHex(raw: string): string | undefined {
+  const hex = raw.trim();
+  if (!hex.startsWith("#")) return undefined;
+
+  const body = hex.slice(1);
+  if (!/^[0-9a-fA-F]+$/.test(body)) return undefined;
+
+  if (body.length === 3 || body.length === 4) {
+    // #RGB / #ARGB → expand
+    if (body.length === 3) {
+      const [r, g, b] = body.split("");
+      return `#${r}${r}${g}${g}${b}${b}`;
+    }
+    const [a, r, g, b] = body.split("");
+    const rr = `${r}${r}`;
+    const gg = `${g}${g}`;
+    const bb = `${b}${b}`;
+    const aa = `${a}${a}`;
+    if (aa.toLowerCase() === "ff") return `#${rr}${gg}${bb}`;
+    if (aa.toLowerCase() === "00") return "transparent";
+    const alpha = Number.parseInt(aa, 16) / 255;
+    return `rgba(${Number.parseInt(rr, 16)}, ${Number.parseInt(gg, 16)}, ${Number.parseInt(bb, 16)}, ${Number(alpha.toFixed(3))})`;
+  }
+
+  if (body.length === 6) {
+    return `#${body}`;
+  }
+
+  if (body.length === 8) {
+    // WPF #AARRGGBB
+    const aa = body.slice(0, 2);
+    const rr = body.slice(2, 4);
+    const gg = body.slice(4, 6);
+    const bb = body.slice(6, 8);
+    if (aa.toLowerCase() === "00") return "transparent";
+    // Opaque near-black → theme foreground (PCL light-theme absolute blacks)
+    if (
+      aa.toLowerCase() === "ff" &&
+      Number.parseInt(rr, 16) < 24 &&
+      Number.parseInt(gg, 16) < 24 &&
+      Number.parseInt(bb, 16) < 24
+    ) {
+      return "var(--foreground)";
+    }
+    if (aa.toLowerCase() === "ff") return `#${rr}${gg}${bb}`;
+    const alpha = Number.parseInt(aa, 16) / 255;
+    return `rgba(${Number.parseInt(rr, 16)}, ${Number.parseInt(gg, 16)}, ${Number.parseInt(bb, 16)}, ${Number(alpha.toFixed(3))})`;
+  }
+
+  return hex;
+}
+
 /** Map PCL/WPF `{DynamicResource ColorBrushN}` to OpenX theme CSS variables. */
 export function mapDynamicBrush(raw: string): string | undefined {
   const match = raw.match(/\{DynamicResource\s+ColorBrush(\d+)\}/i);
@@ -94,7 +152,8 @@ export function mapDynamicBrush(raw: string): string | undefined {
     case 4:
       return "var(--accent-foreground, var(--primary))";
     case 5:
-      return "var(--destructive)";
+      // PCL uses ColorBrush5 for soft hint/panel fills (not error red).
+      return "color-mix(in oklab, var(--primary) 28%, var(--card))";
     case 6:
       return "var(--border)";
     case 7:
@@ -110,7 +169,9 @@ export function mapForeground(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   const brush = mapDynamicBrush(raw);
   if (brush) return brush;
-  if (raw.startsWith("#") || raw.startsWith("rgb") || raw.startsWith("hsl")) return raw;
+  const hex = mapWpfColorHex(raw);
+  if (hex) return hex;
+  if (raw.startsWith("rgb") || raw.startsWith("hsl")) return raw;
   return raw;
 }
 
@@ -128,6 +189,7 @@ export function xamlAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
   const color = mapForeground(attrs.Foreground ?? attrs.Color);
   const fontSize = parseLength(attrs.FontSize);
   const fontWeight = attrs.FontWeight;
+  const textIndent = parseLength(attrs.TextIndent);
 
   if (width) style.width = width;
   if (height) style.height = height;
@@ -138,6 +200,7 @@ export function xamlAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
   if (maxWidth) style.maxWidth = maxWidth;
   if (margin) style.margin = margin;
   if (padding) style.padding = padding;
+  if (textIndent) style.textIndent = textIndent;
   if (color) style.color = color;
   if (fontSize) style.fontSize = fontSize;
   if (fontWeight) {
