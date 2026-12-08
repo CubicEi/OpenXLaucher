@@ -4,8 +4,8 @@ import type { XamlAttrMap } from "@/lib/custom-home/types";
 function parseLength(raw: string | undefined): string | undefined {
   if (raw == null || raw === "" || /^auto$/i.test(raw)) return undefined;
   const trimmed = raw.trim();
-  if (/^\d+(\.\d+)?$/.test(trimmed)) return `${trimmed}px`;
-  if (/^\d+(\.\d+)?(px|em|rem|%)$/i.test(trimmed)) return trimmed;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return `${trimmed}px`;
+  if (/^-?\d+(\.\d+)?(px|em|rem|%)$/i.test(trimmed)) return trimmed;
   return undefined;
 }
 
@@ -121,6 +121,8 @@ export function xamlAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
 
   const width = parseLength(attrs.Width);
   const height = parseLength(attrs.Height);
+  const maxHeight = parseLength(attrs.MaxHeight);
+  const maxWidth = parseLength(attrs.MaxWidth);
   const margin = thicknessToCss(attrs.Margin);
   const padding = thicknessToCss(attrs.Padding);
   const color = mapForeground(attrs.Foreground ?? attrs.Color);
@@ -129,6 +131,11 @@ export function xamlAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
 
   if (width) style.width = width;
   if (height) style.height = height;
+  if (maxHeight) {
+    style.maxHeight = maxHeight;
+    style.overflow = style.overflow ?? "hidden";
+  }
+  if (maxWidth) style.maxWidth = maxWidth;
   if (margin) style.margin = margin;
   if (padding) style.padding = padding;
   if (color) style.color = color;
@@ -199,7 +206,11 @@ export function gridSpan(attrs: XamlAttrMap, kind: "column" | "row"): number | u
 export function borderAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
   const style: CSSProperties = { ...xamlAttrsToStyle(attrs) };
   const thickness = thicknessToCss(attrs.BorderThickness ?? attrs.BorderWidth);
-  if (thickness) style.borderWidth = thickness;
+  if (thickness) {
+    // WPF thickness can be 4-value; CSS borderWidth prefers uniform for simplicity.
+    const first = thickness.split(/\s+/)[0];
+    style.borderWidth = first ?? thickness;
+  }
   const brush = mapForeground(attrs.BorderBrush);
   if (brush) style.borderColor = brush;
   if (thickness || brush) style.borderStyle = style.borderStyle ?? "solid";
@@ -207,5 +218,8 @@ export function borderAttrsToStyle(attrs: XamlAttrMap): CSSProperties {
   if (bg) style.background = bg;
   const radius = parseLength(attrs.CornerRadius);
   if (radius) style.borderRadius = radius;
+  if (/^uniformtofill$/i.test(attrs.Stretch ?? "")) {
+    style.overflow = "hidden";
+  }
   return style;
 }

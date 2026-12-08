@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Pickaxe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,13 @@ import {
 } from "@/lib/custom-home/events";
 import { resolveXamlImageSources } from "@/lib/custom-home/image-source";
 import { isWhitelistedXamlTag, parseCustomHomeXaml } from "@/lib/custom-home/parse-xaml";
+import {
+  collectXamlResources,
+  emptyXamlResources,
+  parseStaticResourceKey,
+  resolveNodeAttrs,
+  type XamlResourceBag,
+} from "@/lib/custom-home/resources";
 import {
   borderAttrsToStyle,
   gridSpan,
@@ -31,6 +38,7 @@ import { useI18n } from "@/components/i18n/use-i18n";
 export type XamlEventDispatcher = (events: CustomHomeEvent[]) => void | Promise<void>;
 
 function nodeText(node: XamlNode): string {
+  if (node.tag === "#text") return node.text ?? "";
   if (node.attrs.Text) return node.attrs.Text;
   if (node.text) return node.text;
   return node.children.map(nodeText).join("");
@@ -86,9 +94,37 @@ function filterRenderableChildren(node: XamlNode): XamlNode[] {
       tag === "rowdefinition" ||
       tag === "customeventservice.events" ||
       tag === "customeventcollection" ||
-      tag === "customevent"
+      tag === "customevent" ||
+      tag === "resources" ||
+      tag.endsWith(".resources") ||
+      tag === "resourcedictionary" ||
+      tag === "style" ||
+      tag === "setter" ||
+      tag === "string" ||
+      tag === "controltemplate" ||
+      tag === "triggers" ||
+      tag.endsWith(".triggers")
     );
   });
+}
+
+function isWhitespaceOnlyText(node: XamlNode): boolean {
+  return node.tag === "#text" && !/\S/.test(node.text ?? "");
+}
+
+/** Drop structural whitespace text nodes between FlowDocument block children. */
+function filterFlowBlockChildren(node: XamlNode): XamlNode[] {
+  return filterRenderableChildren(node).filter((child) => !isWhitespaceOnlyText(child));
+}
+
+function renderInlineContent(
+  node: XamlNode,
+  styledNode: XamlNode,
+  renderChildren: (nodes: XamlNode[]) => ReactNode,
+): ReactNode {
+  const kids = filterRenderableChildren(node);
+  if (kids.length > 0) return renderChildren(kids);
+  return nodeText(styledNode);
 }
 
 function truthyAttr(...values: Array<string | undefined>): boolean {
@@ -240,17 +276,18 @@ function MyCardView({
   renderChildren: (nodes: XamlNode[]) => ReactNode;
   onEvents?: XamlEventDispatcher;
 }) {
-  const canSwap = truthyAttr(node.attrs.CanSwap);
+  const attrs = node.attrs;
+  const canSwap = truthyAttr(attrs.CanSwap);
   // PCL 2.10.6+ IsSwapped; older IsSwaped
-  const defaultSwaped = truthyAttr(node.attrs.IsSwapped, node.attrs.IsSwaped);
+  const defaultSwaped = truthyAttr(attrs.IsSwapped, attrs.IsSwaped);
   const [swaped, setSwaped] = useState(defaultSwaped);
   const [seenDefault, setSeenDefault] = useState(defaultSwaped);
   if (seenDefault !== defaultSwaped) {
     setSeenDefault(defaultSwaped);
     setSwaped(defaultSwaped);
   }
-  const title = node.attrs.Title ?? "";
-  const style = xamlAttrsToStyle(node.attrs);
+  const title = attrs.Title ?? "";
+  const style = xamlAttrsToStyle(attrs);
   const events = collectXamlEvents(node);
 
   const toggle = () => {
@@ -350,20 +387,29 @@ function ActionControl({
   node,
   variant,
   onEvents,
+  resources,
 }: {
   node: XamlNode;
   variant: "button" | "text" | "icon";
   onEvents?: XamlEventDispatcher;
+  resources: XamlResourceBag;
 }) {
-  const label = nodeText(node) || node.attrs.ToolTip || "…";
-  const style = xamlAttrsToStyle(node.attrs);
-  const events = collectXamlEvents(node);
-  const colorType = (node.attrs.ColorType ?? "").toLowerCase();
+  const attrs = resolveNodeAttrs(node.attrs, resources);
+  const resolvedNode: XamlNode = { ...node, attrs };
+  const label = nodeText(resolvedNode) || attrs.ToolTip || "…";
+  const style = xamlAttrsToStyle(attrs);
+  const events = collectXamlEvents(resolvedNode);
+  const colorType = (attrs.ColorType ?? "").toLowerCase();
   const highlight = colorType === "highlight";
   const danger = colorType === "red";
-  const logo = node.attrs.Logo ?? "";
-  const logoScale = Number(node.attrs.LogoScale ?? "1") || 1;
-  const isSvgPath = logo.length > 8 && !/^https?:/i.test(logo) && !/^pack:/i.test(logo) && !/[\\/]/.test(logo);
+  const logo = attrs.Logo ?? "";
+  const logoScale = Number(attrs.LogoScale ?? "1") || 1;
+  const isSvgPath =
+    logo.length > 8 &&
+    !/^https?:/i.test(logo) &&
+    !/^pack:/i.test(logo) &&
+    !/^\{StaticResource/i.test(logo) &&
+    !/[\\/]/.test(logo);
 
   const onClick = () => {
     if (events.length && onEvents) void onEvents(events);
@@ -377,7 +423,7 @@ function ActionControl({
         type="button"
         className="inline-flex items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
         style={style}
-        title={node.attrs.ToolTip}
+        title={attrs.ToolTip}
         onClick={onClick}
       >
         {icon}
@@ -386,8 +432,8 @@ function ActionControl({
     );
   }
 
-  if (variant === "icon" && !node.attrs.Text && isSvgPath) {
-    const theme = (node.attrs.Theme ?? "Color").toLowerCase();
+  if (variant === "icon" && !attrs.Text && isSvgPath) {
+    const theme = (attrs.Theme ?? "Color").toLowerCase();
     return (
       <button
         type="button"
@@ -402,7 +448,7 @@ function ActionControl({
                 : "text-primary hover:bg-primary/10",
         )}
         style={style}
-        title={node.attrs.ToolTip}
+        title={attrs.ToolTip}
         onClick={onClick}
       >
         <LogoSvg path={logo} scale={logoScale} className="size-5" />
@@ -417,7 +463,7 @@ function ActionControl({
       variant={danger ? "destructive" : highlight ? "default" : "outline"}
       className="gap-1.5"
       style={style}
-      title={node.attrs.ToolTip}
+      title={attrs.ToolTip}
       onClick={onClick}
     >
       {icon}
@@ -447,15 +493,25 @@ function hintThemeClass(node: XamlNode): string {
 type RenderCtx = {
   onEvents?: XamlEventDispatcher;
   baseDir?: string;
+  resources: XamlResourceBag;
 };
 
 function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
   const tag = node.tag;
   const lower = tag.toLowerCase();
-  const style = xamlAttrsToStyle(node.attrs);
+  const attrs = resolveNodeAttrs(node.attrs, ctx.resources);
+  const styledNode: XamlNode = { ...node, attrs };
+  const style = xamlAttrsToStyle(attrs);
 
   const renderChildren = (nodes: XamlNode[]) =>
     nodes.map((child, index) => renderNode(child, `${key}-${index}`, ctx));
+
+  // Mixed-content text nodes from preserveOrder parsing.
+  if (lower === "#text") {
+    const text = node.text ?? "";
+    if (!text) return null;
+    return <Fragment key={key}>{text}</Fragment>;
+  }
 
   // Soft-load: unknown tags render empty, or passthrough recognizable children.
   if (!isWhitelistedXamlTag(tag) && lower !== "openxcustomhomeroot") {
@@ -468,12 +524,103 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
   }
 
   switch (lower) {
-    case "stackpanel": {
-      const horizontal = /^horizontal$/i.test(node.attrs.Orientation ?? "");
+    case "flowdocumentscrollviewer":
+    case "flowdocument":
       return (
         <div
           key={key}
-          className={cn("flex", horizontal ? "flex-row flex-wrap items-center gap-2" : "flex-col gap-2")}
+          className="text-sm leading-relaxed text-foreground"
+          style={style}
+        >
+          {renderChildren(filterFlowBlockChildren(node))}
+        </div>
+      );
+    case "paragraph": {
+      const kids = filterRenderableChildren(node);
+      return (
+        <p
+          key={key}
+          className="whitespace-pre-wrap text-sm leading-relaxed text-foreground"
+          style={style}
+        >
+          {kids.length > 0 ? renderChildren(kids) : nodeText(styledNode)}
+        </p>
+      );
+    }
+    case "bold":
+      return (
+        <strong key={key} className="font-semibold" style={style}>
+          {renderInlineContent(node, styledNode, renderChildren)}
+        </strong>
+      );
+    case "italic":
+      return (
+        <em key={key} style={style}>
+          {renderInlineContent(node, styledNode, renderChildren)}
+        </em>
+      );
+    case "underline":
+      return (
+        <span key={key} className="underline underline-offset-2" style={style}>
+          {renderInlineContent(node, styledNode, renderChildren)}
+        </span>
+      );
+    case "span":
+      return (
+        <span key={key} style={style}>
+          {renderInlineContent(node, styledNode, renderChildren)}
+        </span>
+      );
+    case "run":
+      return (
+        <span key={key} style={style}>
+          {attrs.Text ?? nodeText(styledNode)}
+        </span>
+      );
+    case "linebreak":
+      return <br key={key} />;
+    case "hyperlink": {
+      const href = attrs.NavigateUri ?? attrs.EventData ?? "";
+      const label = nodeText(styledNode) || href || "…";
+      const events = collectXamlEvents(styledNode);
+      const openEvents: CustomHomeEvent[] =
+        events.length > 0
+          ? events
+          : href
+            ? [{ type: "打开网页", data: href }]
+            : [];
+      if (openEvents.length) {
+        return (
+          <button
+            key={key}
+            type="button"
+            className="inline text-primary underline underline-offset-2 hover:opacity-90"
+            style={style}
+            title={attrs.ToolTip ?? href}
+            onClick={() => {
+              if (ctx.onEvents) void ctx.onEvents(openEvents);
+            }}
+          >
+            {label}
+          </button>
+        );
+      }
+      return (
+        <span key={key} className="text-primary underline" style={style}>
+          {label}
+        </span>
+      );
+    }
+    case "stackpanel": {
+      const horizontal = /^horizontal$/i.test(attrs.Orientation ?? "");
+      // Prefer margin-driven spacing (WPF) so negative margins can overlay badges.
+      return (
+        <div
+          key={key}
+          className={cn(
+            "flex",
+            horizontal ? "flex-row flex-wrap items-center" : "flex-col",
+          )}
           style={style}
         >
           {renderChildren(filterRenderableChildren(node))}
@@ -482,13 +629,17 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
     }
     case "wrappanel":
       return (
-        <div key={key} className="flex flex-row flex-wrap items-start gap-2" style={style}>
+        <div
+          key={key}
+          className="flex flex-row flex-wrap items-center gap-1"
+          style={style}
+        >
           {renderChildren(filterRenderableChildren(node))}
         </div>
       );
     case "dockpanel":
       return (
-        <div key={key} className="flex flex-col gap-2" style={style}>
+        <div key={key} className="flex flex-col" style={style}>
           {renderChildren(filterRenderableChildren(node))}
         </div>
       );
@@ -504,12 +655,19 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
           {renderChildren(filterRenderableChildren(node))}
         </div>
       );
-    case "border":
+    case "border": {
+      const borderStyle = borderAttrsToStyle(attrs);
+      const stretchFill = /^uniformtofill$/i.test(attrs.Stretch ?? "");
       return (
-        <div key={key} style={borderAttrsToStyle(node.attrs)}>
+        <div
+          key={key}
+          className={cn(stretchFill && "overflow-hidden")}
+          style={borderStyle}
+        >
           {renderChildren(filterRenderableChildren(node))}
         </div>
       );
+    }
     case "grid": {
       const columns = parseGridColumns(extractColumnDefinitions(node));
       const rows = parseGridRows(extractRowDefinitions(node));
@@ -555,19 +713,24 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
     case "textblock": {
       return (
         <p key={key} className="text-sm leading-relaxed text-foreground" style={style}>
-          {nodeText(node)}
+          {nodeText(styledNode)}
         </p>
       );
     }
     case "image":
     case "myimage": {
+      const stretch = (attrs.Stretch ?? "").toLowerCase();
+      const cover = stretch === "uniformtofill" || stretch === "fill";
       return (
         <XamlImage
           key={key}
-          source={node.attrs.Source ?? node.attrs.Path}
-          fallbackSource={node.attrs.FallbackSource}
-          loadingSource={node.attrs.LoadingSource}
-          alt={node.attrs.ToolTip ?? ""}
+          source={attrs.Source ?? attrs.Path}
+          fallbackSource={attrs.FallbackSource}
+          loadingSource={attrs.LoadingSource}
+          alt={attrs.ToolTip ?? ""}
+          className={cn(
+            cover ? "h-full w-full object-cover" : "max-w-full object-contain",
+          )}
           style={style}
           baseDir={ctx.baseDir}
         />
@@ -577,7 +740,7 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       return (
         <MyCardView
           key={key}
-          node={node}
+          node={styledNode}
           renderChildren={renderChildren}
           onEvents={ctx.onEvents}
         />
@@ -586,28 +749,94 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       return (
         <div
           key={key}
-          className={cn("rounded-lg border px-3 py-2 text-xs leading-relaxed", hintThemeClass(node))}
+          className={cn(
+            "rounded-lg border px-3 py-2 text-xs leading-relaxed",
+            hintThemeClass(styledNode),
+          )}
           style={style}
           onClick={() => {
-            const events = collectXamlEvents(node);
+            const events = collectXamlEvents(styledNode);
             if (events.length) void ctx.onEvents?.(events);
           }}
         >
-          {nodeText(node)}
+          {nodeText(styledNode)}
         </div>
       );
     }
     case "mybutton":
-      return <ActionControl key={key} node={node} variant="button" onEvents={ctx.onEvents} />;
+      return (
+        <ActionControl
+          key={key}
+          node={styledNode}
+          variant="button"
+          onEvents={ctx.onEvents}
+          resources={ctx.resources}
+        />
+      );
     case "mytextbutton":
-      return <ActionControl key={key} node={node} variant="text" onEvents={ctx.onEvents} />;
+      return (
+        <ActionControl
+          key={key}
+          node={styledNode}
+          variant="text"
+          onEvents={ctx.onEvents}
+          resources={ctx.resources}
+        />
+      );
     case "mylistitem":
       return (
-        <MyListItemView key={key} node={node} onEvents={ctx.onEvents} baseDir={ctx.baseDir} />
+        <MyListItemView
+          key={key}
+          node={styledNode}
+          onEvents={ctx.onEvents}
+          baseDir={ctx.baseDir}
+        />
       );
     case "myiconbutton":
     case "myicontextbutton":
-      return <ActionControl key={key} node={node} variant="icon" onEvents={ctx.onEvents} />;
+      return (
+        <ActionControl
+          key={key}
+          node={styledNode}
+          variant="icon"
+          onEvents={ctx.onEvents}
+          resources={ctx.resources}
+        />
+      );
+    case "myloading": {
+      // Skip GIF/animation; keep the Text placeholder (e.g. 翻译施工中).
+      const text = nodeText(styledNode) || attrs.Text || "";
+      return (
+        <div
+          key={key}
+          className="flex flex-col items-center justify-center gap-2 py-6 text-primary"
+          style={style}
+        >
+          <Pickaxe className="size-10 opacity-80" aria-hidden />
+          {text ? <span className="text-sm font-medium">{text}</span> : null}
+        </div>
+      );
+    }
+    case "contentcontrol": {
+      const templateKey = parseStaticResourceKey(attrs.Template);
+      const content = attrs.Content ?? nodeText(styledNode);
+      if (templateKey?.toLowerCase() === "separator" || content) {
+        return (
+          <div
+            key={key}
+            className="my-3 flex items-center gap-3 text-sm text-muted-foreground"
+            style={style}
+          >
+            <div className="h-px flex-1 bg-border" />
+            <span className="shrink-0 tracking-widest">{content}</span>
+            <div className="h-px flex-1 bg-border" />
+          </div>
+        );
+      }
+      return (
+        <Fragment key={key}>{renderChildren(filterRenderableChildren(node))}</Fragment>
+      );
+    }
     case "openxcustomhomeroot":
       return <Fragment key={key}>{renderChildren(filterRenderableChildren(node))}</Fragment>;
     default:
@@ -632,15 +861,19 @@ export function XamlRenderer({
   imageBaseDir?: string;
 }) {
   const { t } = useI18n();
-  const nodes = useMemo(() => {
+  const parsed = useMemo(() => {
     try {
-      return parseCustomHomeXaml(xaml);
+      const nodes = parseCustomHomeXaml(xaml);
+      return {
+        nodes,
+        resources: collectXamlResources(nodes),
+      };
     } catch {
       return null;
     }
   }, [xaml]);
 
-  if (!nodes) {
+  if (!parsed) {
     return (
       <div className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
         {t("home.customHome.parseError")}
@@ -648,13 +881,19 @@ export function XamlRenderer({
     );
   }
 
+  const { nodes, resources } = parsed;
+
   if (nodes.length === 0) {
     return (
       <div className="text-sm text-muted-foreground">{t("home.customHome.emptyXaml")}</div>
     );
   }
 
-  const ctx: RenderCtx = { onEvents, baseDir: imageBaseDir };
+  const ctx: RenderCtx = {
+    onEvents,
+    baseDir: imageBaseDir,
+    resources: resources ?? emptyXamlResources(),
+  };
 
   return (
     <div className={cn("flex flex-col gap-3", className)}>

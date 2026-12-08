@@ -1,6 +1,10 @@
 import { XMLParser } from "fast-xml-parser";
 import type { XamlAttrMap, XamlNode } from "@/lib/custom-home/types";
 
+/**
+ * preserveOrder keeps mixed content (Paragraph text + Bold/Hyperlink) in sequence.
+ * Attributes live on sibling `:@` objects.
+ */
 const PARSER = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "",
@@ -10,19 +14,17 @@ const PARSER = new XMLParser({
   processEntities: true,
   ignoreDeclaration: true,
   ignorePiTags: true,
-  // Lenient: keep text nodes; do not abort on uncommon structures.
-  isArray: (_name, _jpath, _isLeafNode, isAttribute) => !isAttribute,
+  preserveOrder: true,
 });
 
 function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-/** Strip common XAML noise that can break strict XML (unpaired ampersands in text are rare). */
+/** Strip common XAML noise that can break strict XML. */
 function sanitizeXamlFragment(xml: string): string {
   return stripBom(xml)
     .replace(/\r\n/g, "\n")
-    // Drop XML namespace declarations that are noise for our AST (keep local names).
     .replace(/\sxmlns(?::\w+)?="[^"]*"/g, "");
 }
 
@@ -42,88 +44,139 @@ function localTagName(raw: string): string {
   return name;
 }
 
-function convertNode(tag: string, value: unknown): XamlNode[] {
-  if (value == null) return [];
+type OrderedEntry = Record<string, unknown>;
+
+function attrsFromOrdered(entry: OrderedEntry): XamlAttrMap {
+  const meta = entry[":@"];
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return {};
+  const clean: XamlAttrMap = {};
+  for (const [key, val] of Object.entries(meta as Record<string, unknown>)) {
+    if (val == null) continue;
+    if (typeof val === "object") continue;
+    clean[key] = String(val);
+  }
+  return clean;
+}
+
+function convertOrderedChildren(items: unknown): XamlNode[] {
+  if (!Array.isArray(items)) return [];
+  const out: XamlNode[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as OrderedEntry;
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === ":@") continue;
+      try {
+        out.push(...convertOrderedNode(key, value, attrsFromOrdered(entry)));
+      } catch {
+        if (process.env.NODE_ENV === "development") {
+          console.debug("[custom-home] skip broken ordered node", key);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function convertOrderedNode(
+  tag: string,
+  value: unknown,
+  attrs: XamlAttrMap = {},
+): XamlNode[] {
+  const local = localTagName(tag);
+
+  if (tag === "#text" || tag === "#cdata") {
+    const text = String(value ?? "");
+    if (!text) return [];
+    return [
+      {
+        tag: "#text",
+        attrs: {},
+        children: [],
+        text,
+      },
+    ];
+  }
+
+  if (value == null) {
+    return [{ tag: local, attrs, children: [] }];
+  }
 
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return [
       {
-        tag: localTagName(tag),
-        attrs: {},
+        tag: local,
+        attrs,
         children: [],
         text: String(value),
       },
     ];
   }
 
-  if (Array.isArray(value)) {
-    return value.flatMap((item) => convertNode(tag, item));
+  if (!Array.isArray(value)) {
+    return [{ tag: local, attrs, children: [] }];
   }
 
-  if (typeof value !== "object") return [];
-
-  const record = value as Record<string, unknown>;
-  const children: XamlNode[] = [];
-  let text: string | undefined;
-
-  for (const [childKey, childValue] of Object.entries(record)) {
-    if (childKey === "#text" || childKey === "#cdata") {
-      const chunk = String(childValue ?? "");
-      text = text ? `${text}${chunk}` : chunk;
+  // Merge nested :@ attribute objects that appear as children into attrs.
+  let mergedAttrs = { ...attrs };
+  const childItems: unknown[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") {
+      childItems.push(item);
       continue;
     }
-    // Skip attribute-like object values that slipped through.
-    if (childValue != null && typeof childValue === "object") {
-      try {
-        children.push(...convertNode(childKey, childValue));
-      } catch {
-        // Soft-load: skip a broken subtree, keep siblings.
-        if (process.env.NODE_ENV === "development") {
-          console.debug("[custom-home] skip broken node", childKey);
-        }
-      }
+    const entry = item as OrderedEntry;
+    if (entry[":@"] && Object.keys(entry).length === 1) {
+      mergedAttrs = { ...mergedAttrs, ...attrsFromOrdered(entry) };
+      continue;
     }
+    childItems.push(item);
   }
 
-  const cleanAttrs: XamlAttrMap = {};
-  for (const [key, val] of Object.entries(record)) {
-    if (key === "#text" || key === "#cdata") continue;
-    if (val != null && typeof val === "object") continue;
-    if (val == null) continue;
-    cleanAttrs[key] = String(val);
+  const children = convertOrderedChildren(childItems);
+
+  // Collapse pure-text element: single #text child → node.text
+  if (children.length === 1 && children[0]?.tag === "#text") {
+    return [
+      {
+        tag: local,
+        attrs: mergedAttrs,
+        children: [],
+        text: children[0].text,
+      },
+    ];
   }
 
+  // Keep #text siblings as children for mixed content paragraphs.
   return [
     {
-      tag: localTagName(tag),
-      attrs: cleanAttrs,
+      tag: local,
+      attrs: mergedAttrs,
       children,
-      text: text?.trim() ? text : undefined,
+      text: undefined,
     },
   ];
 }
 
-function convertRoot(parsed: unknown): XamlNode[] {
-  if (!parsed || typeof parsed !== "object") return [];
-  const root = parsed as Record<string, unknown>;
-  const wrapped = root.OpenXCustomHomeRoot;
-  if (wrapped == null) {
-    return Object.entries(root).flatMap(([tag, value]) => convertNode(tag, value));
+function convertOrderedRoot(parsed: unknown): XamlNode[] {
+  if (!Array.isArray(parsed)) return [];
+  // Expect [{ OpenXCustomHomeRoot: [ ...children ], ":@"?: {} }]
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as OrderedEntry;
+    if (entry.OpenXCustomHomeRoot != null) {
+      return convertOrderedChildren(entry.OpenXCustomHomeRoot);
+    }
   }
-  if (typeof wrapped !== "object" || wrapped == null) return [];
-  if (Array.isArray(wrapped)) {
-    return wrapped.flatMap((item, index) => convertNode(`Item${index}`, item));
-  }
-  return Object.entries(wrapped as Record<string, unknown>).flatMap(([tag, value]) =>
-    convertNode(tag, value),
-  );
+  // Fallback: treat top-level ordered entries as nodes.
+  return convertOrderedChildren(parsed);
 }
 
 export function parseCustomHomeXaml(xml: string): XamlNode[] {
   const wrapped = ensureSingleRoot(xml);
   try {
     const parsed = PARSER.parse(wrapped);
-    return convertRoot(parsed);
+    return convertOrderedRoot(parsed);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to parse Custom.xaml: ${message}`);
@@ -163,5 +216,19 @@ const WHITELIST = new Set(
     "DockPanel",
     "WrapPanel",
     "Canvas",
+    "MyLoading",
+    "ContentControl",
+    // FlowDocument rich text
+    "FlowDocumentScrollViewer",
+    "FlowDocument",
+    "Paragraph",
+    "Bold",
+    "Underline",
+    "Italic",
+    "Run",
+    "LineBreak",
+    "Hyperlink",
+    "Span",
+    "#text",
   ].map((t) => t.toLowerCase()),
 );
