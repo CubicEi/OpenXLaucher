@@ -368,7 +368,7 @@ function FullLaunchLogsSection({
               <span
                 className={cn(
                   "font-semibold",
-                  log.level === "error" || log.level === "fatal"
+                  log.level === "error"
                     ? "text-destructive"
                     : log.level === "warn"
                       ? "text-amber-600 dark:text-amber-400"
