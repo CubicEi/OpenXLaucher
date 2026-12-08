@@ -133,6 +133,11 @@ pub fn portable_logs_dir() -> PathBuf {
     portable_data_dir().join("logs")
 }
 
+/// Per-session game launch ZIP archives: `<exe>/OpenX/logs/game-launches/`.
+pub fn portable_game_launch_logs_dir() -> PathBuf {
+    portable_logs_dir().join("game-launches")
+}
+
 /// JVM 崩溃时默认在进程工作目录写 `hs_err_pid*.log`；重定向到 OpenX/logs，避免污染启动器 exe 目录。
 pub fn jvm_hs_err_file_arg() -> String {
     let dir = portable_logs_dir();
@@ -202,6 +207,7 @@ pub fn ensure_portable_dirs() {
     let _ = std::fs::create_dir_all(portable_config_dir());
     let _ = std::fs::create_dir_all(portable_java_dir());
     let _ = std::fs::create_dir_all(portable_logs_dir());
+    let _ = std::fs::create_dir_all(portable_game_launch_logs_dir());
     let _ = std::fs::create_dir_all(portable_minecraft_data_dir());
     let _ = std::fs::create_dir_all(portable_bridge_dir());
     let _ = std::fs::create_dir_all(portable_themes_dir());

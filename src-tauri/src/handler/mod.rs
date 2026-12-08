@@ -5,6 +5,7 @@ pub mod custom_download;
 pub mod runtime_dependencies;
 pub mod runtime_log;
 pub mod launch_trace_log;
+pub mod game_launch_log;
 pub mod auth_trace_log;
 pub mod config;
 pub mod game_dir;

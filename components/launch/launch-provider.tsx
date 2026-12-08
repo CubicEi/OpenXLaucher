@@ -30,11 +30,13 @@ import {
   resolveLaunchProfile,
 } from "@/lib/version-profile";
 import type {
+  GameLaunchReportDetail,
   LaunchAnalysisReport,
   LaunchConfig,
   LaunchLogEntry,
   LaunchProgress,
   LaunchStatus,
+  LastCompletedLaunchSession,
   RunningLaunchInstance,
 } from "@/types";
 
@@ -74,6 +76,59 @@ const DEFAULT_LAUNCH_CONFIG: LaunchConfig = {
 };
 
 const MAX_LOG_ENTRIES = 500;
+
+function parseConsoleLogToEntries(consoleLog: string): LaunchLogEntry[] {
+  const lines = consoleLog.split(/\r?\n/).filter((l) => l.length > 0);
+  return lines.map((message, index) => {
+    const upper = message.toUpperCase();
+    let level: LaunchLogEntry["level"] = "info";
+    if (upper.includes("[ERROR]") || upper.includes("[FATAL]") || upper.startsWith("STDERR:")) {
+      level = "error";
+    } else if (upper.includes("[WARN]") || upper.includes("[WARNING]")) {
+      level = "warn";
+    }
+    return {
+      id: index + 1,
+      timestamp: "",
+      level,
+      message,
+    };
+  });
+}
+
+function detailToCompletedSession(
+  detail: GameLaunchReportDetail,
+): LastCompletedLaunchSession {
+  const statusRaw = detail.meta.status;
+  const status: LastCompletedLaunchSession["status"] =
+    statusRaw === "terminated" || statusRaw === "crashed" || statusRaw === "normal"
+      ? statusRaw
+      : detail.meta.terminationRequested
+        ? "terminated"
+        : detail.meta.exitCode && detail.meta.exitCode !== 0
+          ? "crashed"
+          : "normal";
+  const startedAt = Date.parse(detail.meta.startedAt);
+  const endedAt = detail.meta.endedAt ? Date.parse(detail.meta.endedAt) : NaN;
+  return {
+    pid: detail.meta.pid,
+    logs: parseConsoleLogToEntries(detail.consoleLog),
+    status,
+    exitCode: detail.meta.exitCode,
+    startedAt: Number.isFinite(startedAt) ? startedAt : null,
+    endedAt: Number.isFinite(endedAt) ? endedAt : null,
+    launchParameters: detail.launchParameters || null,
+    reportFileName: detail.meta.fileName || null,
+    displayName: detail.meta.displayName,
+  };
+}
+
+function appendFullLogEntry(
+  prev: LaunchLogEntry[],
+  entry: LaunchLogEntry,
+): LaunchLogEntry[] {
+  return [...prev, entry];
+}
 
 /** 首次启动时需由用户决定的游戏目录（开箱弹窗中展示） */
 export interface GameDirChoicePrompt {
@@ -129,8 +184,9 @@ interface LaunchContextValue {
   launchStartedAt: number | null;
   launchEndedAt: number | null;
   lastExitCode: number | null;
+  lastCompletedSession: LastCompletedLaunchSession | null;
   generateReport: () => LaunchAnalysisReport;
-  exportLaunchReport: () => Promise<string>;
+  exportLaunchReport: (destPath: string) => Promise<string>;
 }
 
 const LaunchContext = createContext<LaunchContextValue | null>(null);
@@ -189,8 +245,15 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
   const [launchStartedAt, setLaunchStartedAt] = useState<number | null>(null);
   const [launchEndedAt, setLaunchEndedAt] = useState<number | null>(null);
   const [lastExitCode, setLastExitCode] = useState<number | null>(null);
+  const [lastCompletedSession, setLastCompletedSession] =
+    useState<LastCompletedLaunchSession | null>(null);
   const logIdRef = useRef(0);
   const pendingLogsRef = useRef<LaunchLogEntry[]>([]);
+  /** Uncapped per-pid logs for analysis report / lastCompletedSession (live console stays capped). */
+  const fullLogsByPidRef = useRef<Record<number, LaunchLogEntry[]>>({});
+  const pendingFullLogsRef = useRef<LaunchLogEntry[]>([]);
+  const launchStartedAtRef = useRef<number | null>(null);
+  const lastCommandArgsRef = useRef<string | null>(null);
   const launchInFlightRef = useRef(false);
   /** Bumped on each launch start and on cancel; stale launchGame loops exit when mismatched. */
   const launchGenerationRef = useRef(0);
@@ -377,7 +440,19 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
     selectedLogPidRef.current = selectedLogPid;
   }, [selectedLogPid]);
 
+  useEffect(() => {
+    launchStartedAtRef.current = launchStartedAt;
+  }, [launchStartedAt]);
+
+  useEffect(() => {
+    lastCommandArgsRef.current = lastCommandArgs;
+  }, [lastCommandArgs]);
+
   const pushLogToPid = useCallback((pid: number, entry: LaunchLogEntry) => {
+    fullLogsByPidRef.current[pid] = appendFullLogEntry(
+      fullLogsByPidRef.current[pid] ?? [],
+      entry,
+    );
     setLogsByPid((prev) => ({
       ...prev,
       [pid]: appendLogEntry(prev[pid] ?? [], entry),
@@ -397,12 +472,28 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         pushLogToPid(targetPid, entry);
         return;
       }
+      pendingFullLogsRef.current = appendFullLogEntry(pendingFullLogsRef.current, entry);
       pendingLogsRef.current = appendLogEntry(pendingLogsRef.current, entry);
       // 尚无 pid 时也刷新到「未绑定」视图
       setLogsByPid((prev) => ({ ...prev }));
     },
     [pushLogToPid],
   );
+
+  // Cold start: load latest ZIP so analysis report stays available.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    void invoke<GameLaunchReportDetail | null>("get_latest_game_launch_report")
+      .then((detail) => {
+        if (cancelled || !detail) return;
+        setLastCompletedSession((prev) => prev ?? detailToCompletedSession(detail));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const logs = useMemo(() => {
     if (selectedLogPid != null) {
@@ -464,11 +555,19 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
       };
 
       if (typeof pid === "number") {
+        fullLogsByPidRef.current[pid] = appendFullLogEntry(
+          fullLogsByPidRef.current[pid] ?? [],
+          entry,
+        );
         setLogsByPid((prev) => ({
           ...prev,
           [pid]: appendLogEntry(prev[pid] ?? [], entry),
         }));
       } else {
+        pendingFullLogsRef.current = appendFullLogEntry(
+          pendingFullLogsRef.current,
+          entry,
+        );
         pendingLogsRef.current = appendLogEntry(pendingLogsRef.current, entry);
         setLogsByPid((prev) => ({ ...prev }));
       }
@@ -487,6 +586,14 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         const { pid, gameDir, displayName } = event.payload;
         const pending = pendingLogsRef.current;
         pendingLogsRef.current = [];
+        const pendingFull = pendingFullLogsRef.current;
+        pendingFullLogsRef.current = [];
+        if (pendingFull.length > 0 || pending.length > 0) {
+          fullLogsByPidRef.current[pid] = [
+            ...pendingFull,
+            ...(fullLogsByPidRef.current[pid] ?? []),
+          ];
+        }
         if (pending.length > 0) {
           setLogsByPid((prev) => {
             const merged = [...pending, ...(prev[pid] ?? [])];
@@ -523,10 +630,18 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
     if (!isTauriRuntime()) return;
 
     let unlisten: (() => void) | null = null;
-    listen<{ pid: number; exitCode: number; gameDir?: string; terminationRequested?: boolean } | number>("game-exited", (event) => {
+    listen<{
+      pid: number;
+      exitCode: number;
+      gameDir?: string;
+      terminationRequested?: boolean;
+      reportFileName?: string | null;
+    } | number>("game-exited", (event) => {
       const payload = event.payload;
       const exitCode = typeof payload === "number" ? payload : payload.exitCode;
       const pid = typeof payload === "number" ? null : payload.pid;
+      const reportFileName =
+        typeof payload === "number" ? null : payload.reportFileName ?? null;
       const userCancelledExit =
         launchCancelledRef.current ||
         (typeof payload !== "number" && payload.terminationRequested === true);
@@ -558,8 +673,34 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         if (pid != null) {
           pushLogToPid(pid, exitEntry);
         } else {
+          pendingFullLogsRef.current = appendFullLogEntry(
+            pendingFullLogsRef.current,
+            exitEntry,
+          );
           pendingLogsRef.current = appendLogEntry(pendingLogsRef.current, exitEntry);
         }
+      }
+
+      if (pid != null) {
+        const fullLogs = fullLogsByPidRef.current[pid] ?? [];
+        const sessionStatus: LastCompletedLaunchSession["status"] = userCancelledExit
+          ? "terminated"
+          : exitCode !== 0
+            ? "crashed"
+            : "normal";
+        const displayName =
+          instancesRef.current.find((i) => i.pid === pid)?.displayName;
+        setLastCompletedSession({
+          pid,
+          logs: fullLogs,
+          status: sessionStatus,
+          exitCode: userCancelledExit ? null : exitCode,
+          startedAt: launchStartedAtRef.current,
+          endedAt: now,
+          launchParameters: lastCommandArgsRef.current,
+          reportFileName,
+          displayName,
+        });
       }
 
       setRunningInstances((prev) => {
@@ -1019,29 +1160,67 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
 
   const generateReport = useCallback<() => LaunchAnalysisReport>(
     () => {
-      const finalStatus: LaunchAnalysisReport["finalStatus"] =
-        lastLaunchOutcome === "cancelled"
-          ? "cancelled"
-          : status === "running"
-            ? "running"
-            : status === "stopped"
-              ? "stopped"
-              : status === "error"
-                ? "error"
-                : status === "launching" || status === "preparing"
-                  ? "in_progress"
-                  : "idle";
-      const report = analyzeLaunchLogs(logs, {
+      const isLive =
+        status === "running" ||
+        status === "launching" ||
+        status === "preparing" ||
+        runningInstances.length > 0;
+
+      let reportLogs = logs;
+      let startedAt = launchStartedAt;
+      let endedAt = launchEndedAt;
+      let exitCode = lastLaunchOutcome === "cancelled" ? null : lastExitCode;
+      let launchParameters = lastCommandArgs ?? undefined;
+      let reportFileName: string | null | undefined;
+      let finalStatus: LaunchAnalysisReport["finalStatus"];
+
+      if (isLive) {
+        const pid = selectedLogPid ?? runningInstances[runningInstances.length - 1]?.pid;
+        if (pid != null && fullLogsByPidRef.current[pid]?.length) {
+          reportLogs = fullLogsByPidRef.current[pid]!;
+        }
+        finalStatus = status === "running" ? "running" : "in_progress";
+        endedAt = null;
+      } else if (lastCompletedSession) {
+        reportLogs = lastCompletedSession.logs;
+        startedAt = lastCompletedSession.startedAt;
+        endedAt = lastCompletedSession.endedAt;
+        exitCode = lastCompletedSession.exitCode;
+        launchParameters = lastCompletedSession.launchParameters ?? undefined;
+        reportFileName = lastCompletedSession.reportFileName;
+        finalStatus = lastCompletedSession.status;
+      } else if (lastLaunchOutcome === "cancelled") {
+        finalStatus = "cancelled";
+      } else if (status === "error") {
+        finalStatus = "error";
+      } else if (status === "stopped") {
+        finalStatus = "stopped";
+      } else {
+        finalStatus = "idle";
+      }
+
+      const liveDurationMs =
+        isLive && startedAt != null ? Date.now() - startedAt : null;
+
+      const report = analyzeLaunchLogs(reportLogs, {
         language,
-        startedAt: launchStartedAt,
-        endedAt: launchEndedAt,
-        exitCode: lastLaunchOutcome === "cancelled" ? null : lastExitCode,
+        startedAt,
+        endedAt: isLive ? Date.now() : endedAt,
+        exitCode,
         finalStatus,
         accountType: selectedProfile?.authType,
       });
       return {
         ...report,
-        launchParameters: lastCommandArgs ?? undefined,
+        // Keep endedAt null while live so the dialog can tick duration.
+        endedAt: isLive ? null : report.endedAt,
+        totalDurationMs: isLive
+          ? liveDurationMs
+          : report.totalDurationMs,
+        finalStatus,
+        launchParameters,
+        reportLogs,
+        reportFileName,
       };
     },
     [
@@ -1054,29 +1233,52 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
       status,
       selectedProfile,
       lastCommandArgs,
+      lastCompletedSession,
+      runningInstances,
+      selectedLogPid,
     ],
   );
 
-  const exportLaunchReport = useCallback(async () => {
-    try {
-      const report = generateReport();
-      const reportJson = JSON.stringify(report, null, 2);
-      const consoleLogs = logs
-        .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
-        .join("\n");
-      return await invoke<string>("export_launch_report", {
-        minecraftPath: config.minecraftPath,
-        versionName: config.versionName,
-        launchParameters: lastCommandArgs ?? "",
-        accountType: selectedProfile?.authType ?? "offline",
-        reportJson,
-        consoleLogs,
-      });
-    } catch (err) {
-      console.error("导出启动报告失败:", err);
-      throw err;
-    }
-  }, [config, lastCommandArgs, selectedProfile, generateReport, logs]);
+  const exportLaunchReport = useCallback(
+    async (destPath: string) => {
+      try {
+        const report = generateReport();
+        const reportFileName =
+          report.reportFileName ?? lastCompletedSession?.reportFileName ?? null;
+        if (reportFileName) {
+          return await invoke<string>("export_game_launch_report", {
+            fileName: reportFileName,
+            destPath,
+          });
+        }
+        const reportJson = JSON.stringify(report, null, 2);
+        const sourceLogs = report.reportLogs?.length ? report.reportLogs : logs;
+        const consoleLogs = sourceLogs
+          .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
+          .join("\n");
+        return await invoke<string>("export_launch_report", {
+          minecraftPath: config.minecraftPath,
+          versionName: config.versionName,
+          launchParameters: lastCommandArgs ?? "",
+          accountType: selectedProfile?.authType ?? "offline",
+          reportJson,
+          consoleLogs,
+          destPath,
+        });
+      } catch (err) {
+        console.error("导出启动报告失败:", err);
+        throw err;
+      }
+    },
+    [
+      config,
+      lastCommandArgs,
+      selectedProfile,
+      generateReport,
+      logs,
+      lastCompletedSession,
+    ],
+  );
 
   return (
     <LaunchContext.Provider
@@ -1102,6 +1304,7 @@ export function LaunchProvider({ children }: { children: React.ReactNode }) {
         launchStartedAt,
         launchEndedAt,
         lastExitCode,
+        lastCompletedSession,
         generateReport,
         exportLaunchReport,
       }}

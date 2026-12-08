@@ -127,6 +127,7 @@ const SECONDARY_PAGE_PATHS = [
   "/profiles",
   "/select-version",
   "/process-list",
+  "/log-library",
 ];
 
 export function isSecondaryPage(path: string) {

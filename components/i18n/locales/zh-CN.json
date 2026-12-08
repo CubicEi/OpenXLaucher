@@ -92,14 +92,11 @@
     "report": {
       "launchAnalysis": "启动分析报告",
       "launchAnalysisReport": "启动分析报告",
-      "copyText": "复制文本",
-      "exportTxt": "导出 TXT",
       "finalStatus": "最终状态",
       "totalDuration": "总耗时",
       "exitCode": "退出码",
       "logLines": "日志行数",
       "errorSamples": "错误样本",
-      "suggestedFixes": "建议方案",
       "statusRunning": "运行中",
       "statusStopped": "已停止",
       "statusError": "启动失败",
@@ -107,14 +104,17 @@
       "statusInProgress": "启动中",
       "statusIdle": "空闲",
       "statusTimeout": "启动超时",
+      "statusCrashed": "崩溃",
+      "statusNormal": "正常退出",
+      "statusTerminated": "已终止",
       "exportZip": "导出 ZIP",
       "exporting": "导出中...",
       "exportSuccess": "启动报告导出成功",
+      "exportFailed": "启动报告导出失败",
       "fullLaunchLog": "完整日志",
       "launchParameters": "启动参数",
       "log4jLogs": "Log4j 日志",
       "relatedProblems": "相关问题",
-      "otherLogs": "其他日志",
       "moreLogs": "还有 {count} 条日志未显示"
     },
     "config": {
@@ -184,6 +184,7 @@
       "gameErrorDescription": "游戏进程异常退出（退出码 1）。可以查看日志或崩溃报告以排查问题。",
       "viewLogs": "查看日志",
       "viewCrashReports": "查看崩溃报告",
+      "exportFullReport": "导出完整报告",
       "setTheMinecraftGameDirectory": "请设置 Minecraft 游戏目录",
       "setAJavaPath": "请设置 Java 路径",
       "selectAGameVersion": "请选择游戏实例",
@@ -230,6 +231,24 @@
         "info": "信息",
         "debug": "调试"
       }
+    },
+    "logLibrary": {
+      "open": "日志库",
+      "title": "游戏启动日志库",
+      "subtitle": "按时间浏览历史启动报告",
+      "search": "搜索实例名、状态或路径...",
+      "empty": "暂无启动日志报告",
+      "noMatches": "没有匹配的报告",
+      "export": "导出 ZIP",
+      "reportTitle": "启动完整报告",
+      "startedAt": "开始时间",
+      "emptyLogs": "无日志内容",
+      "crashReport": "崩溃报告",
+      "noCrashReport": "未找到对应的崩溃报告文件",
+      "mods": "模组",
+      "resourcepacks": "资源包",
+      "datapacks": "数据包",
+      "shaderpacks": "光影包"
     }
   },
   "panel": {
@@ -563,8 +582,23 @@
       "categories": "分类",
       "general": "通用",
       "download": "下载",
+      "gameLogs": "游戏日志",
       "multiplayer": "联机",
       "appearance": "外观"
+    },
+    "gameLogs": {
+      "title": "游戏启动日志",
+      "description": "管理每次启动生成的完整日志 ZIP 保留策略",
+      "retention": "保留时间",
+      "retentionHint": "超过保留期的报告将在启动时或更改设置后自动清理",
+      "retentionDays": "{days} 天",
+      "retentionNever": "永不删除",
+      "saved": "日志保留设置已保存",
+      "clearAll": "清空全部",
+      "clearAllHint": "删除 OpenX/logs/game-launches 下的全部启动报告",
+      "clearConfirmTitle": "清空全部启动日志？",
+      "clearConfirmDescription": "将永久删除所有已保存的游戏启动日志 ZIP，此操作不可撤销。",
+      "cleared": "已删除 {count} 个报告"
     },
     "multiplayer": {
       "title": "联机模块",

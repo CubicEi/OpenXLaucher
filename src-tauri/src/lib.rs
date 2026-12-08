@@ -130,6 +130,11 @@ use handler::diagnostics::{
     auto_download_with_dependencies, analyze_loader_logs, deep_analyze_with_api,
     export_launch_report, check_mod_installed,
 };
+use handler::game_launch_log::{
+    clear_game_launch_logs, export_game_launch_report, find_latest_game_launch_report_for_pid,
+    get_game_launch_report, get_game_log_settings, get_latest_game_launch_report,
+    list_game_launch_reports, prune_game_launch_logs, set_game_log_settings,
+};
 use handler::mod_links::{get_modrinth_required_dependencies, get_curseforge_required_dependencies};
 use multiplayer::{
     ensure_easytier_stopped_on_exit, mp_encode_room_info, mp_ensure_installed, mp_finalize_install,
@@ -392,6 +397,14 @@ pub fn run() {
             search_english_resources,
             download_mcschematic_file,
             export_launch_report,
+            get_game_log_settings,
+            set_game_log_settings,
+            list_game_launch_reports,
+            get_game_launch_report,
+            get_latest_game_launch_report,
+            find_latest_game_launch_report_for_pid,
+            export_game_launch_report,
+            clear_game_launch_logs,
             get_modrinth_required_dependencies,
             get_curseforge_required_dependencies,
             get_update_status,
@@ -440,6 +453,7 @@ pub fn run() {
 
             system_proxy::reapply_system_proxy_from_preferences();
             app_paths::ensure_portable_dirs();
+            prune_game_launch_logs();
             rotate_launcher_log_on_startup();
             if let Err(error) = updater::identity::ensure_portable_self_hash() {
                 eprintln!("[identity] {}", error);

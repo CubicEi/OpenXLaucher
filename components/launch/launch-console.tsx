@@ -26,9 +26,13 @@ import {
   Copy,
   Search,
   Square,
+  Library,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/use-i18n";
+import { useRouter } from "next/navigation";
+import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
+import { LOG_LIBRARY_PATH } from "@/components/launch/log-library-panel";
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug"] as const;
 type LogLevel = (typeof LOG_LEVELS)[number];
@@ -257,6 +261,7 @@ function InstanceLogSelect({
 
 export function LaunchConsole() {
   const { t } = useI18n();
+  const router = useRouter();
   const {
     logs: rawLogs,
     clearLogs,
@@ -265,6 +270,10 @@ export function LaunchConsole() {
     runningInstances,
   } = useLaunchContext();
   const [open, setOpen] = useState(false);
+
+  const openLogLibrary = useCallback(() => {
+    navigateWithMainTransition(router, LOG_LIBRARY_PATH);
+  }, [router]);
 
   const [visibleLevels, setVisibleLevels] = useState<Record<LogLevel, boolean>>({
     fatal: true,
@@ -407,9 +416,23 @@ export function LaunchConsole() {
     </AnimatePresence>
   );
 
+  const logLibraryButton = (compact: boolean) => (
+    <Button
+      variant="ghost"
+      size="sm"
+      className={compact ? "h-6 w-6 p-0" : "h-7 text-xs"}
+      onClick={openLogLibrary}
+      title={t("launch.logLibrary.open")}
+    >
+      <Library className={cn("size-3", !compact && "mr-1")} />
+      {!compact && t("launch.logLibrary.open")}
+    </Button>
+  );
+
   const toolbar = (compact: boolean) => (
     <div className="flex items-center gap-1">
       {compact && <InstanceLogSelect className="mr-1" />}
+      {compact && logLibraryButton(true)}
       {logActionButtons(compact)}
       {compact && (
         <Button
@@ -586,6 +609,7 @@ export function LaunchConsole() {
               </div>
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 ml-auto shrink-0">
                 <InstanceLogSelect />
+                {logLibraryButton(false)}
                 {logActionButtons(false)}
               </div>
             </div>

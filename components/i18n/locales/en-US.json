@@ -92,14 +92,11 @@
     "report": {
       "launchAnalysis": "Launch Report",
       "launchAnalysisReport": "Launch Analysis Report",
-      "copyText": "Copy Text",
-      "exportTxt": "Export TXT",
       "finalStatus": "Status",
       "totalDuration": "Total Duration",
       "exitCode": "Exit Code",
       "logLines": "Log Lines",
       "errorSamples": "Error Samples",
-      "suggestedFixes": "Suggested Fixes",
       "statusRunning": "Running",
       "statusStopped": "Stopped",
       "statusError": "Failed",
@@ -107,14 +104,17 @@
       "statusInProgress": "Launching",
       "statusIdle": "Idle",
       "statusTimeout": "Timeout",
+      "statusCrashed": "Crashed",
+      "statusNormal": "Normal exit",
+      "statusTerminated": "Terminated",
       "exportZip": "Export ZIP",
       "exporting": "Exporting...",
       "exportSuccess": "Launch report exported successfully",
+      "exportFailed": "Failed to export launch report",
       "fullLaunchLog": "Full Log",
       "launchParameters": "Launch Parameters",
       "log4jLogs": "Log4j Logs",
       "relatedProblems": "Related Problems",
-      "otherLogs": "Other Logs",
       "moreLogs": "{count} more log entries not shown"
     },
     "config": {
@@ -184,6 +184,7 @@
       "gameErrorDescription": "The game process exited abnormally (exit code 1). You can open the logs or crash reports to investigate.",
       "viewLogs": "View logs",
       "viewCrashReports": "View crash reports",
+      "exportFullReport": "Export full report",
       "setTheMinecraftGameDirectory": "Set the Minecraft game directory",
       "setAJavaPath": "Set a Java path",
       "selectAGameVersion": "Select a game instance",
@@ -230,6 +231,24 @@
         "info": "INFO",
         "debug": "DEBUG"
       }
+    },
+    "logLibrary": {
+      "open": "Log library",
+      "title": "Game launch log library",
+      "subtitle": "Browse historical launch reports by time",
+      "search": "Search instance, status, or path...",
+      "empty": "No launch reports yet",
+      "noMatches": "No matching reports",
+      "export": "Export ZIP",
+      "reportTitle": "Full launch report",
+      "startedAt": "Started at",
+      "emptyLogs": "No log content",
+      "crashReport": "Crash report",
+      "noCrashReport": "No matching crash report file found",
+      "mods": "Mods",
+      "resourcepacks": "Resource packs",
+      "datapacks": "Data packs",
+      "shaderpacks": "Shader packs"
     }
   },
   "panel": {
@@ -563,8 +582,23 @@
       "categories": "Categories",
       "general": "General",
       "download": "Downloads",
+      "gameLogs": "Game logs",
       "multiplayer": "Multiplayer",
       "appearance": "Appearance"
+    },
+    "gameLogs": {
+      "title": "Game launch logs",
+      "description": "Manage retention for full per-launch log ZIP archives",
+      "retention": "Retention",
+      "retentionHint": "Reports older than the retention window are pruned on startup and after settings changes",
+      "retentionDays": "{days} days",
+      "retentionNever": "Never delete",
+      "saved": "Log retention settings saved",
+      "clearAll": "Clear all",
+      "clearAllHint": "Delete every launch report under OpenX/logs/game-launches",
+      "clearConfirmTitle": "Clear all launch logs?",
+      "clearConfirmDescription": "This permanently deletes all saved game launch log ZIP files. This cannot be undone.",
+      "cleared": "Deleted {count} report(s)"
     },
     "multiplayer": {
       "title": "Multiplayer module",

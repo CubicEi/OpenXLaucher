@@ -287,6 +287,59 @@ export interface Log4jLogEntry {
   relatedProblem?: string;
 }
 
+export type GameLaunchSessionStatus =
+  | "running"
+  | "crashed"
+  | "normal"
+  | "terminated";
+
+export interface LastCompletedLaunchSession {
+  pid: number;
+  logs: LaunchLogEntry[];
+  status: Exclude<GameLaunchSessionStatus, "running">;
+  exitCode: number | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  launchParameters: string | null;
+  reportFileName: string | null;
+  displayName?: string;
+}
+
+export interface GameLaunchReportSummary {
+  fileName: string;
+  displayName: string;
+  status: string;
+  exitCode: number | null;
+  startedAt: string;
+  endedAt: string | null;
+  durationMs: number | null;
+  pid: number;
+  gameDir: string;
+}
+
+export interface GameLaunchReportDetail {
+  meta: {
+    status: string;
+    exitCode: number | null;
+    startedAt: string;
+    endedAt: string | null;
+    durationMs: number | null;
+    pid: number;
+    displayName: string;
+    gameDir: string;
+    fullyStarted: boolean;
+    terminationRequested: boolean;
+    fileName: string;
+  };
+  consoleLog: string;
+  launchParameters: string;
+  crashReport: string | null;
+  modsJson: string | null;
+  resourcepacksJson: string | null;
+  datapacksJson: string | null;
+  shaderpacksJson: string | null;
+}
+
 export interface LaunchAnalysisReport {
   startedAt: number | null;
   endedAt: number | null;
@@ -298,7 +351,10 @@ export interface LaunchAnalysisReport {
     | "error"
     | "timeout"
     | "in_progress"
-    | "cancelled";
+    | "cancelled"
+    | "crashed"
+    | "normal"
+    | "terminated";
   exitCode: number | null;
   stages: LaunchStageTiming[];
   detectedModCount: number | null;
@@ -311,6 +367,9 @@ export interface LaunchAnalysisReport {
   totalLogLines: number;
   log4jLogs: Log4jLogEntry[];
   launchParameters?: string;
+  /** Prefer full session/disk logs over the live 500-cap console buffer. */
+  reportLogs?: LaunchLogEntry[];
+  reportFileName?: string | null;
 }
 
 /**
