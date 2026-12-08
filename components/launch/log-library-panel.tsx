@@ -13,6 +13,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,7 @@ import { fadeSlideUp } from "@/lib/motion";
 import { navigateBackWithMainTransition } from "@/lib/main-navigation-transition";
 import { isTauriRuntime } from "@/lib/tauri-runtime";
 import { useCornerNotice } from "@/components/global/corner-notice";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { LaunchFullReportDialog } from "@/components/launch/launch-full-report-dialog";
 import type { GameLaunchReportDetail, GameLaunchReportSummary } from "@/types";
 
@@ -64,6 +66,8 @@ export function LogLibraryPanel() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [exportingFile, setExportingFile] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadReports = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -93,8 +97,7 @@ export function LogLibraryPanel() {
       (item) =>
         item.displayName.toLowerCase().includes(q) ||
         item.fileName.toLowerCase().includes(q) ||
-        item.status.toLowerCase().includes(q) ||
-        item.gameDir.toLowerCase().includes(q),
+        item.status.toLowerCase().includes(q),
     );
   }, [items, searchQuery]);
 
@@ -143,6 +146,37 @@ export function LogLibraryPanel() {
       });
     } finally {
       setExportingFile(null);
+    }
+  };
+
+  const handleAskDelete = (e: React.MouseEvent, fileName: string) => {
+    e.stopPropagation();
+    setDeleteTarget(fileName);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !isTauriRuntime()) return;
+    setDeleting(true);
+    try {
+      await invoke("delete_game_launch_report", { fileName: deleteTarget });
+      setItems((prev) => prev.filter((item) => item.fileName !== deleteTarget));
+      if (detail?.meta.fileName === deleteTarget) {
+        setDetail(null);
+        setDetailOpen(false);
+      }
+      setDeleteTarget(null);
+      pushNotice({
+        variant: "success",
+        message: t("launch.logLibrary.deleteSuccess"),
+      });
+    } catch (error) {
+      console.error("Delete game launch report failed:", error);
+      pushNotice({
+        variant: "error",
+        message: t("launch.logLibrary.deleteFailed"),
+      });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -275,22 +309,36 @@ export function LogLibraryPanel() {
                 </div>
               </button>
 
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-8 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                aria-label={t("launch.logLibrary.export")}
-                title={t("launch.logLibrary.export")}
-                disabled={exportingFile === item.fileName}
-                onClick={(e) => void handleExport(e, item.fileName)}
-              >
-                {exportingFile === item.fileName ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Download className="size-4" />
-                )}
-              </Button>
+              <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  aria-label={t("launch.logLibrary.export")}
+                  title={t("launch.logLibrary.export")}
+                  disabled={exportingFile === item.fileName || deleting}
+                  onClick={(e) => void handleExport(e, item.fileName)}
+                >
+                  {exportingFile === item.fileName ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Download className="size-4" />
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-8 text-destructive hover:text-destructive"
+                  aria-label={t("launch.logLibrary.delete")}
+                  title={t("launch.logLibrary.delete")}
+                  disabled={deleting}
+                  onClick={(e) => handleAskDelete(e, item.fileName)}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
             </motion.div>
           ))
         )}
@@ -304,6 +352,31 @@ export function LogLibraryPanel() {
         }}
         detail={detail}
       />
+
+      <ConfirmDialog
+        open={deleteTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeleteTarget(null);
+        }}
+        title={t("launch.logLibrary.deleteConfirmTitle")}
+        lockDismiss={deleting}
+        actions={[
+          {
+            label: t("common.cancel"),
+            variant: "outline",
+            disabled: deleting,
+            onClick: () => setDeleteTarget(null),
+          },
+          {
+            label: t("launch.logLibrary.delete"),
+            variant: "destructive",
+            loading: deleting,
+            onClick: () => void handleConfirmDelete(),
+          },
+        ]}
+      >
+        {t("launch.logLibrary.deleteConfirmDescription")}
+      </ConfirmDialog>
 
       {detailOpen && detailLoading && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/40">

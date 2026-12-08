@@ -131,9 +131,10 @@ use handler::diagnostics::{
     export_launch_report, check_mod_installed,
 };
 use handler::game_launch_log::{
-    clear_game_launch_logs, export_game_launch_report, find_latest_game_launch_report_for_pid,
-    get_game_launch_report, get_game_log_settings, get_latest_game_launch_report,
-    list_game_launch_reports, prune_game_launch_logs, set_game_log_settings,
+    clear_game_launch_logs, delete_game_launch_report, export_game_launch_report,
+    find_latest_game_launch_report_for_pid, get_game_launch_report, get_game_log_settings,
+    get_latest_game_launch_report, list_game_launch_reports, prune_game_launch_logs,
+    set_game_log_settings,
 };
 use handler::mod_links::{get_modrinth_required_dependencies, get_curseforge_required_dependencies};
 use multiplayer::{
@@ -404,6 +405,7 @@ pub fn run() {
             get_latest_game_launch_report,
             find_latest_game_launch_report_for_pid,
             export_game_launch_report,
+            delete_game_launch_report,
             clear_game_launch_logs,
             get_modrinth_required_dependencies,
             get_curseforge_required_dependencies,

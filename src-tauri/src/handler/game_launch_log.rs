@@ -54,7 +54,6 @@ pub struct SessionMeta {
     pub duration_ms: Option<u64>,
     pub pid: u32,
     pub display_name: String,
-    pub game_dir: String,
     pub fully_started: bool,
     pub termination_requested: bool,
     #[serde(default)]
@@ -72,7 +71,6 @@ pub struct GameLaunchReportSummary {
     pub ended_at: Option<String>,
     pub duration_ms: Option<u64>,
     pub pid: u32,
-    pub game_dir: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,7 +429,6 @@ pub fn finalize_session(
         duration_ms: Some(duration_ms),
         pid: session.pid,
         display_name: session.display_name.clone(),
-        game_dir: session.game_dir.clone(),
         fully_started,
         termination_requested,
         file_name: session.zip_file_name.clone(),
@@ -606,7 +603,6 @@ pub fn list_game_launch_reports() -> Result<Vec<GameLaunchReportSummary>, String
             ended_at: meta.ended_at,
             duration_ms: meta.duration_ms,
             pid: meta.pid,
-            game_dir: meta.game_dir,
         });
     }
     items.sort_by(|a, b| b.started_at.cmp(&a.started_at));
@@ -634,6 +630,16 @@ pub fn export_game_launch_report(file_name: String, dest_path: String) -> Result
     }
     fs::copy(&src, &dest).map_err(|e| format!("导出失败: {e}"))?;
     Ok(dest.to_string_lossy().to_string())
+}
+
+/// Move one launch-report ZIP into the system recycle bin.
+#[tauri::command]
+pub fn delete_game_launch_report(file_name: String) -> Result<(), String> {
+    let path = zip_path_for_file_name(&file_name)?;
+    if !path.exists() {
+        return Err("报告不存在".to_string());
+    }
+    crate::version_management::move_path_to_trash(&path)
 }
 
 #[tauri::command]

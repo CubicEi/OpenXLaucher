@@ -314,7 +314,6 @@ export interface GameLaunchReportSummary {
   endedAt: string | null;
   durationMs: number | null;
   pid: number;
-  gameDir: string;
 }
 
 export interface GameLaunchReportDetail {
@@ -326,7 +325,6 @@ export interface GameLaunchReportDetail {
     durationMs: number | null;
     pid: number;
     displayName: string;
-    gameDir: string;
     fullyStarted: boolean;
     terminationRequested: boolean;
     fileName: string;
