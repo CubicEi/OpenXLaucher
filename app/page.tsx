@@ -360,7 +360,7 @@ export default function Home() {
         aria-hidden="true"
       />
 
-      <HomeSecondPage className="w-full snap-start snap-always scroll-mt-0" />
+      <HomeSecondPage className="h-full w-full snap-start snap-always scroll-mt-0" />
     </div>
     </IndependentPageProvider>
   );

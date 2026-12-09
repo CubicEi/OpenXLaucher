@@ -93,10 +93,6 @@ use handler::mod_updates::{
     check_mods_updates, check_resource_updates, list_mod_remote_versions,
     list_resource_remote_versions, update_mod, update_mods, update_resource, update_resources,
 };
-use handler::modpack_builder::{
-    delete_modpack_instance, export_modpack_instance, get_modpack_dir, list_modpack_instances,
-    load_modpack_instance, rename_modpack_instance, save_modpack_instance,
-};
 use handler::modpack_installer_handler::{
     cancel_modpack_install, delete_cached_modpack_cmd, delete_version_dir_cmd,
     detect_modpack_format_cmd, install_modpack_from_zip_cmd, list_cached_modpacks_cmd,
@@ -353,13 +349,6 @@ pub fn run() {
             set_custom_download_directory,
             start_custom_download,
             cancel_custom_download,
-            get_modpack_dir,
-            save_modpack_instance,
-            list_modpack_instances,
-            load_modpack_instance,
-            delete_modpack_instance,
-            rename_modpack_instance,
-            export_modpack_instance,
             detect_modpack_format_cmd,
             install_modpack_from_zip_cmd,
             cancel_modpack_install,

@@ -29,6 +29,24 @@ import type { GameLaunchReportDetail, GameLaunchReportSummary } from "@/types";
 
 export const LOG_LIBRARY_PATH = "/log-library";
 
+const LOG_LIBRARY_OPEN_EVENT = "oxl:open-log-library-report";
+
+let pendingLogLibraryReport: string | null = null;
+
+/** Queue a report to auto-open in the log library (mount or already open). */
+export function setPendingLogLibraryReport(fileName: string | null) {
+  pendingLogLibraryReport = fileName;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(LOG_LIBRARY_OPEN_EVENT));
+  }
+}
+
+function takePendingLogLibraryReport(): string | null {
+  const next = pendingLogLibraryReport;
+  pendingLogLibraryReport = null;
+  return next;
+}
+
 const STATUS_KEYS: Record<string, TranslationKey> = {
   crashed: "launch.report.statusCrashed",
   normal: "launch.report.statusNormal",
@@ -101,7 +119,7 @@ export function LogLibraryPanel() {
     );
   }, [items, searchQuery]);
 
-  const handleOpen = async (fileName: string) => {
+  const handleOpen = useCallback(async (fileName: string) => {
     if (!isTauriRuntime()) return;
     setDetailLoading(true);
     setDetailOpen(true);
@@ -117,7 +135,17 @@ export function LogLibraryPanel() {
     } finally {
       setDetailLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const tryOpenPending = () => {
+      const pending = takePendingLogLibraryReport();
+      if (pending) void handleOpen(pending);
+    };
+    tryOpenPending();
+    window.addEventListener(LOG_LIBRARY_OPEN_EVENT, tryOpenPending);
+    return () => window.removeEventListener(LOG_LIBRARY_OPEN_EVENT, tryOpenPending);
+  }, [handleOpen]);
 
   const handleExport = async (e: React.MouseEvent, fileName: string) => {
     e.stopPropagation();

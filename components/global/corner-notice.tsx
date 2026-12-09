@@ -44,6 +44,9 @@ const CornerNoticeContext = createContext<CornerNoticeContextValue | null>(null)
 
 const DEFAULT_DISMISS_MS = 5000;
 
+/** 同内容被新弹窗顶替时的 id，退出时不参与 flex 布局，避免把上方弹窗顶出空位 */
+const supersededNoticeIdsRef = { current: new Set<string>() };
+
 /** 自下而上浮入；旧弹窗靠 layout 被顶上去 */
 const cornerNoticeFloatUp: Variants = {
   initial: { opacity: 0, y: 36, scale: 0.98 },
@@ -56,6 +59,13 @@ const cornerNoticeFloatUp: Variants = {
   exit: {
     opacity: 0,
     y: 12,
+    scale: 0.98,
+    transition: { duration: 0.18, ease: "easeIn" },
+  },
+  /** 被同内容顶替：上滑离场，不占堆叠槽位 */
+  supersededExit: {
+    opacity: 0,
+    y: -28,
     scale: 0.98,
     transition: { duration: 0.18, ease: "easeIn" },
   },
@@ -93,6 +103,8 @@ function NoticeCard({
   notice: CornerNoticeItem;
   onDismiss: () => void;
 }) {
+  const isSupersededExit = supersededNoticeIdsRef.current.has(notice.id);
+
   useEffect(() => {
     if (notice.loading) return;
     const ms = notice.durationMs ?? DEFAULT_DISMISS_MS;
@@ -103,14 +115,23 @@ function NoticeCard({
 
   return (
     <motion.div
-      layout="position"
+      layout={isSupersededExit ? false : "position"}
       variants={cornerNoticeFloatUp}
       initial="initial"
       animate="animate"
-      exit="exit"
+      exit={isSupersededExit ? "supersededExit" : "exit"}
       transition={{ layout: cornerNoticeLayoutTransition }}
+      onAnimationComplete={(definition) => {
+        if (
+          isSupersededExit &&
+          (definition === "supersededExit" || definition === "exit")
+        ) {
+          supersededNoticeIdsRef.current.delete(notice.id);
+        }
+      }}
       className={cn(
         "pointer-events-auto flex w-80 items-center gap-1.5 rounded-md border-2 px-2 py-1 text-xs shadow-lg",
+        isSupersededExit && "absolute right-0 bottom-0 z-10",
         variantClasses[notice.variant]
       )}
     >
@@ -150,7 +171,7 @@ function CornerNoticeHost({
 
   return createPortal(
     <div
-      className="pointer-events-none fixed bottom-4 right-4 z-[200] flex flex-col items-end justify-end gap-1.5"
+      className="pointer-events-none fixed bottom-4 right-4 z-[200] flex flex-col items-end justify-end gap-1.5 relative"
       aria-live="polite"
     >
       {/* 数组末尾是最新：贴底出现，旧项 layout 上移 */}
@@ -194,6 +215,12 @@ export function CornerNoticeProvider({
       };
       setNotices((prev) => {
         // 同内容（或同 id）的旧弹窗先关掉，再显示新的，便于重新播入场动画
+        const superseded = prev.filter(
+          (n) => n.id === id || n.message === item.message
+        );
+        for (const n of superseded) {
+          supersededNoticeIdsRef.current.add(n.id);
+        }
         const next = prev.filter(
           (n) => n.id !== id && n.message !== item.message
         );

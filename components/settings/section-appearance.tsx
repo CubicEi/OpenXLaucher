@@ -20,7 +20,6 @@ import {
 import {
   backgroundHasImageFlag,
   draftBackgroundDiffersFromSaved,
-  getSessionBackground,
   savedBackgroundNeedsRestart,
 } from "@/lib/appearance-background-session";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -170,9 +169,9 @@ function SessionAppearanceRow({
   }, [savedBackground]);
 
   const previewColor = themeColorToHex(themeDraft);
-  const sessionBgUrl = getSessionBackground().imageObjectUrl;
-  const previewImageUrl = backgroundDraft.imageObjectUrl ?? sessionBgUrl;
-  const hasImage = backgroundHasImageFlag(backgroundDraft) || !!sessionBgUrl;
+  // 预览只看草稿：移除后不再回退到会话背景，否则会卡住无法立刻选新图
+  const previewImageUrl = backgroundDraft.imageObjectUrl;
+  const hasImage = backgroundHasImageFlag(backgroundDraft);
   const themeDirty = themeDraft !== savedThemeColor;
   const backgroundDirty = draftBackgroundDiffersFromSaved(backgroundDraft, savedBackground);
   const canApply = (themeDirty || backgroundDirty) && !restarting;

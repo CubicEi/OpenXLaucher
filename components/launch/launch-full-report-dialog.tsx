@@ -205,22 +205,6 @@ export function LaunchFullReportDialog({
             </Card>
           </div>
 
-          {detail.launchParameters && (
-            <Card size="sm">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2">
-                  <Code className="size-4 text-primary" />
-                  {t("launch.report.launchParameters")}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="max-h-48 overflow-y-auto rounded-lg bg-muted/50 p-3 text-[11px] font-mono text-muted-foreground whitespace-pre-wrap break-all">
-                  {detail.launchParameters}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           <Card size="sm">
             <CardHeader className="pb-2">
               <CardTitle className="text-sm flex items-center gap-2">
@@ -238,7 +222,7 @@ export function LaunchFullReportDialog({
             </CardContent>
           </Card>
 
-          {detail.crashReport && (
+          {detail.crashReport ? (
             <Card size="sm">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm flex items-center gap-2 text-destructive">
@@ -249,6 +233,29 @@ export function LaunchFullReportDialog({
               <CardContent>
                 <div className="max-h-56 overflow-y-auto rounded-lg bg-destructive/5 border border-destructive/10 p-3 text-[11px] font-mono whitespace-pre-wrap break-all">
                   {detail.crashReport}
+                </div>
+              </CardContent>
+            </Card>
+          ) : (
+            detail.meta.status === "crashed" && (
+              <div className="flex items-center gap-2 text-xs text-amber-600">
+                <AlertTriangle className="size-3.5" />
+                {t("launch.logLibrary.noCrashReport")}
+              </div>
+            )
+          )}
+
+          {detail.launchParameters && (
+            <Card size="sm">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <Code className="size-4 text-primary" />
+                  {t("launch.report.launchParameters")}
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="max-h-48 overflow-y-auto rounded-lg bg-muted/50 p-3 text-[11px] font-mono text-muted-foreground whitespace-pre-wrap break-all">
+                  {detail.launchParameters}
                 </div>
               </CardContent>
             </Card>
@@ -274,13 +281,6 @@ export function LaunchFullReportDialog({
             title={t("launch.logLibrary.shaderpacks")}
             items={shaderpacks.map(packItemLabel)}
           />
-
-          {!detail.crashReport && detail.meta.status === "crashed" && (
-            <div className="flex items-center gap-2 text-xs text-amber-600">
-              <AlertTriangle className="size-3.5" />
-              {t("launch.logLibrary.noCrashReport")}
-            </div>
-          )}
         </div>
       </DialogContent>
     </Dialog>

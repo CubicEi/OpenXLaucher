@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -9,6 +10,11 @@ import { isTauriRuntime } from "@/lib/tauri-runtime";
 import { appLog } from "@/lib/runtime-log";
 import { useI18n } from "@/components/i18n/use-i18n";
 import { useCornerNotice } from "@/components/global/corner-notice";
+import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
+import {
+  LOG_LIBRARY_PATH,
+  setPendingLogLibraryReport,
+} from "@/components/launch/log-library-panel";
 
 type GameExitedPayload = {
   pid: number;
@@ -17,12 +23,6 @@ type GameExitedPayload = {
   terminationRequested?: boolean;
   reportFileName?: string | null;
 };
-
-function joinGameSubdir(gameDir: string, subdir: string): string {
-  const base = gameDir.replace(/\\/g, "/").replace(/\/+$/, "");
-  const sub = subdir.replace(/\\/g, "/").replace(/^\/+/, "");
-  return `${base}/${sub}`;
-}
 
 async function resolveReportFileName(
   pid: number | null,
@@ -47,12 +47,13 @@ async function resolveReportFileName(
 
 export function GameExitErrorDialog() {
   const { t } = useI18n();
+  const router = useRouter();
   const { pushNotice } = useCornerNotice();
   const [open, setOpen] = useState(false);
-  const [gameDir, setGameDir] = useState<string | null>(null);
   const [pid, setPid] = useState<number | null>(null);
   const [reportFileName, setReportFileName] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [openingReport, setOpeningReport] = useState(false);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -67,17 +68,10 @@ export function GameExitErrorDialog() {
       if (exitCode !== 1) return;
       if (typeof payload !== "number" && payload.terminationRequested) return;
 
-      const dir =
-        typeof payload === "number"
-          ? ""
-          : typeof payload.gameDir === "string"
-            ? payload.gameDir.trim()
-            : "";
       const nextPid = typeof payload === "number" ? null : payload.pid;
       const nextReport =
         typeof payload === "number" ? null : payload.reportFileName ?? null;
 
-      setGameDir(dir || null);
       setPid(nextPid);
       setReportFileName(nextReport);
       setOpen(true);
@@ -90,22 +84,6 @@ export function GameExitErrorDialog() {
       unlisten?.();
     };
   }, []);
-
-  const openSubdir = useCallback(
-    async (subdir: "logs" | "crash-reports") => {
-      if (!gameDir) return;
-      const path = joinGameSubdir(gameDir, subdir);
-      try {
-        await invoke("vm_open_path", { path });
-      } catch (error) {
-        appLog.error("launch", `打开${subdir}目录失败`, {
-          path,
-          error: String(error),
-        });
-      }
-    },
-    [gameDir],
-  );
 
   const exportFullReport = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -148,36 +126,50 @@ export function GameExitErrorDialog() {
     }
   }, [pid, reportFileName, pushNotice, t]);
 
+  const openReportInLibrary = useCallback(async () => {
+    setOpeningReport(true);
+    try {
+      const fileName = await resolveReportFileName(pid, reportFileName);
+      if (fileName) {
+        setReportFileName(fileName);
+        setPendingLogLibraryReport(fileName);
+      } else {
+        setPendingLogLibraryReport(null);
+      }
+      setOpen(false);
+      navigateWithMainTransition(router, LOG_LIBRARY_PATH);
+    } finally {
+      setOpeningReport(false);
+    }
+  }, [pid, reportFileName, router]);
+
+  const busy = exporting || openingReport;
+
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={setOpen}
       title={t("launch.provider.gameErrorTitle")}
-      lockDismiss={exporting}
+      lockDismiss={busy}
       actions={[
-        {
-          label: t("launch.provider.viewLogs"),
-          variant: "outline",
-          disabled: !gameDir || exporting,
-          onClick: () => void openSubdir("logs"),
-        },
-        {
-          label: t("launch.provider.viewCrashReports"),
-          variant: "outline",
-          disabled: !gameDir || exporting,
-          onClick: () => void openSubdir("crash-reports"),
-        },
         {
           label: t("launch.provider.exportFullReport"),
           variant: "outline",
-          disabled: exporting,
+          disabled: busy,
           loading: exporting,
           onClick: () => void exportFullReport(),
         },
         {
+          label: t("launch.provider.viewReport"),
+          variant: "outline",
+          disabled: busy,
+          loading: openingReport,
+          onClick: () => void openReportInLibrary(),
+        },
+        {
           label: t("common.confirm"),
           variant: "primary",
-          disabled: exporting,
+          disabled: busy,
           onClick: () => setOpen(false),
         },
       ]}

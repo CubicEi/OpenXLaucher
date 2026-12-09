@@ -232,6 +232,7 @@ const WHITELIST = new Set(
     "List",
     "ListItem",
     "TextBox",
+    "BlockUIContainer",
     "#text",
   ].map((t) => t.toLowerCase()),
 );

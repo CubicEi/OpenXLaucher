@@ -13,16 +13,20 @@ import { LaunchStatusBadge } from "@/components/launch/launch-status-badge";
 import { LaunchProgress } from "@/components/launch/launch-progress";
 import { LaunchProgressStages } from "@/components/launch/launch-progress-stages";
 import { LaunchReportButton } from "@/components/launch/launch-report-button";
+import { LOG_LIBRARY_PATH } from "@/components/launch/log-library-panel";
 import { fadeSlideUp } from "@/lib/motion";
+import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
 import { cn, getAvatarColor, getAvatarInitials } from "@/lib/utils";
 import {
   Play,
   Loader2,
   HardDrive,
+  Library,
   Sparkles,
   Square,
 } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { isAutoJavaSelection } from "@/lib/java-paths";
 import type { LauncherPathsConfig } from "@/types";
 import { useI18n } from "@/components/i18n/use-i18n";
@@ -48,6 +52,7 @@ interface MemoryOptimizationReport {
 export function LaunchPanel() {
   const { slots, snapshot, reportThemeError } = useThemeRuntime();
   const { t } = useI18n();
+  const router = useRouter();
   const { pushNotice } = useCornerNotice();
   const {
     config,
@@ -252,8 +257,22 @@ export function LaunchPanel() {
           </Button>
         </div>
 
-        {/* 启动分析报告 */}
-        <LaunchReportButton />
+        {/* 启动分析 / 日志库 */}
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <LaunchReportButton />
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 gap-1.5 text-xs"
+            onClick={() => navigateWithMainTransition(router, LOG_LIBRARY_PATH)}
+            title={t("launch.logLibrary.open")}
+          >
+            <Library className="size-3.5" />
+            {t("launch.logLibrary.open")}
+          </Button>
+        </div>
 
         {/* 内存清理报告 */}
         <AnimatePresence>

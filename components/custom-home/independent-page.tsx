@@ -4,12 +4,15 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, ArrowUp, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { XamlRenderer } from "@/components/custom-home/xaml-renderer";
 import { customHomeImageBaseDir } from "@/components/custom-home/use-custom-home-content";
@@ -166,6 +169,70 @@ export function useOptionalIndependentPage(): IndependentPageContextValue | null
   return useContext(IndependentPageContext);
 }
 
+function IndependentBackToTopButton({
+  scrollRef,
+  pageKey,
+}: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  pageKey: string;
+}) {
+  const { t } = useI18n();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    setVisible(false);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+
+    const update = () => {
+      const { scrollTop, clientHeight, scrollHeight } = el;
+      const tallEnough = scrollHeight > clientHeight * 3;
+      const pastFirstScreen = scrollTop > clientHeight;
+      setVisible(tallEnough && pastFirstScreen);
+    };
+
+    update();
+    // Content may lay out after paint; recheck once the page settles.
+    const raf = requestAnimationFrame(update);
+    el.addEventListener("scroll", update, { passive: true });
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => update())
+        : null;
+    ro?.observe(el);
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener("scroll", update);
+      ro?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [pageKey, scrollRef]);
+
+  return (
+    <AnimatePresence>
+      {visible ? (
+        <motion.button
+          key="independent-back-to-top"
+          type="button"
+          className="absolute bottom-4 right-4 z-10 flex size-11 items-center justify-center rounded-full border border-border/60 bg-background/90 text-foreground shadow-md backdrop-blur-md transition-colors hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={t("home.customHome.independentBackToTop")}
+          initial={{ opacity: 0, scale: 0 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0 }}
+          transition={{ duration: 0.2, ease: [0.25, 1, 0.5, 1] }}
+          onClick={() => {
+            scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        >
+          <ArrowUp className="size-5" />
+        </motion.button>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
 function IndependentPageOverlayInner({
   eventDispatcher,
   stack,
@@ -182,6 +249,7 @@ function IndependentPageOverlayInner({
   close: () => void;
 }) {
   const { t } = useI18n();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const depth = stack.length;
   const current = depth > 0 ? stack[depth - 1] : undefined;
   const pageKey = current
@@ -195,7 +263,7 @@ function IndependentPageOverlayInner({
       {isOpen ? (
         <motion.div
           key="independent-shell"
-          className="absolute inset-0 z-30 flex flex-col bg-background/55 backdrop-blur-md"
+          className="absolute inset-0 z-30 flex flex-col bg-background/40 backdrop-blur-2xl supports-[backdrop-filter]:bg-background/35"
           role="dialog"
           aria-modal="true"
           aria-label={current?.title || t("home.customHome.independentPage")}
@@ -204,7 +272,7 @@ function IndependentPageOverlayInner({
           animate="animate"
           exit="exit"
         >
-          <div className="flex shrink-0 items-center gap-2 border-b border-border/50 bg-background/40 px-3 py-2 backdrop-blur-sm md:px-4">
+          <div className="flex shrink-0 items-center gap-2 border-b border-border/40 bg-background/50 px-3 py-2 backdrop-blur-xl md:px-4">
             <Button
               type="button"
               variant="ghost"
@@ -224,37 +292,42 @@ function IndependentPageOverlayInner({
           </div>
 
           <div className="relative min-h-0 flex-1 overflow-hidden">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={pageKey}
-                className="absolute inset-0 overflow-y-auto p-3 md:p-4"
-                variants={fadeSlideUp}
-                initial="initial"
-                animate="animate"
-                exit="exit"
-              >
-                {loading && !current ? (
-                  <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
-                    <Loader2 className="size-4 animate-spin" />
-                    {t("home.customHome.independentLoading")}
-                  </div>
-                ) : current ? (
-                  <div className="mx-auto w-full max-w-[1100px]">
-                    {loading ? (
-                      <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
-                        <Loader2 className="size-3.5 animate-spin" />
-                        {t("home.customHome.independentLoading")}
-                      </div>
-                    ) : null}
-                    <XamlRenderer
-                      xaml={current.xaml}
-                      onEvents={eventDispatcher ?? undefined}
-                      imageBaseDir={current.imageBaseDir}
-                    />
-                  </div>
-                ) : null}
-              </motion.div>
-            </AnimatePresence>
+            <div
+              ref={scrollRef}
+              className="absolute inset-0 overflow-y-auto p-3 md:p-4"
+            >
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={pageKey}
+                  variants={fadeSlideUp}
+                  initial="initial"
+                  animate="animate"
+                  exit="exit"
+                >
+                  {loading && !current ? (
+                    <div className="flex h-full min-h-[50vh] items-center justify-center gap-2 text-sm text-muted-foreground">
+                      <Loader2 className="size-4 animate-spin" />
+                      {t("home.customHome.independentLoading")}
+                    </div>
+                  ) : current ? (
+                    <div className="mx-auto w-full max-w-[1100px]">
+                      {loading ? (
+                        <div className="mb-3 flex items-center gap-2 text-xs text-muted-foreground">
+                          <Loader2 className="size-3.5 animate-spin" />
+                          {t("home.customHome.independentLoading")}
+                        </div>
+                      ) : null}
+                      <XamlRenderer
+                        xaml={current.xaml}
+                        onEvents={eventDispatcher ?? undefined}
+                        imageBaseDir={current.imageBaseDir}
+                      />
+                    </div>
+                  ) : null}
+                </motion.div>
+              </AnimatePresence>
+            </div>
+            <IndependentBackToTopButton scrollRef={scrollRef} pageKey={pageKey} />
           </div>
         </motion.div>
       ) : null}

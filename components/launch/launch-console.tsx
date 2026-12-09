@@ -22,17 +22,12 @@ import {
   Terminal,
   Trash2,
   Maximize2,
-  Download,
   Copy,
   Search,
   Square,
-  Library,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/use-i18n";
-import { useRouter } from "next/navigation";
-import { navigateWithMainTransition } from "@/lib/main-navigation-transition";
-import { LOG_LIBRARY_PATH } from "@/components/launch/log-library-panel";
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug"] as const;
 type LogLevel = (typeof LOG_LEVELS)[number];
@@ -261,7 +256,6 @@ function InstanceLogSelect({
 
 export function LaunchConsole() {
   const { t } = useI18n();
-  const router = useRouter();
   const {
     logs: rawLogs,
     clearLogs,
@@ -270,10 +264,6 @@ export function LaunchConsole() {
     runningInstances,
   } = useLaunchContext();
   const [open, setOpen] = useState(false);
-
-  const openLogLibrary = useCallback(() => {
-    navigateWithMainTransition(router, LOG_LIBRARY_PATH);
-  }, [router]);
 
   const [visibleLevels, setVisibleLevels] = useState<Record<LogLevel, boolean>>({
     fatal: true,
@@ -334,20 +324,6 @@ export function LaunchConsole() {
     navigator.clipboard.writeText(allText).catch(() => {});
   }, [logs]);
 
-  const handleExport = useCallback(() => {
-    const content = logs
-      .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
-      .join("\n");
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    a.download = `minecraft-exported-logs-${timestamp}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [logs]);
-
   const handleClear = useCallback(() => {
     clearLogs();
     setSelectedIds(new Set());
@@ -395,16 +371,6 @@ export function LaunchConsole() {
             variant="ghost"
             size="sm"
             className={compact ? "h-6 w-6 p-0" : "h-7 text-xs"}
-            onClick={handleExport}
-            title={t("launch.log.export")}
-          >
-            <Download className={cn("size-3", !compact && "mr-1")} />
-            {!compact && t("launch.log.export")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={compact ? "h-6 w-6 p-0" : "h-7 text-xs"}
             onClick={handleClear}
             title={t("common.clear")}
           >
@@ -416,23 +382,9 @@ export function LaunchConsole() {
     </AnimatePresence>
   );
 
-  const logLibraryButton = (compact: boolean) => (
-    <Button
-      variant="ghost"
-      size="sm"
-      className={compact ? "h-6 w-6 p-0" : "h-7 text-xs"}
-      onClick={openLogLibrary}
-      title={t("launch.logLibrary.open")}
-    >
-      <Library className={cn("size-3", !compact && "mr-1")} />
-      {!compact && t("launch.logLibrary.open")}
-    </Button>
-  );
-
   const toolbar = (compact: boolean) => (
     <div className="flex items-center gap-1">
       {compact && <InstanceLogSelect className="mr-1" />}
-      {compact && logLibraryButton(true)}
       {logActionButtons(compact)}
       {compact && (
         <Button
@@ -609,7 +561,6 @@ export function LaunchConsole() {
               </div>
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-1 ml-auto shrink-0">
                 <InstanceLogSelect />
-                {logLibraryButton(false)}
                 {logActionButtons(false)}
               </div>
             </div>

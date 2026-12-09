@@ -6,6 +6,8 @@ import { CalendarDays, ExternalLink, Globe, Loader2, RefreshCw } from "lucide-re
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { AsideLatestNews } from "@/components/custom-home/aside-latest-news";
+import { HomeMonthCalendar } from "@/components/custom-home/home-month-calendar";
 import { MinecraftNewsPanel } from "@/components/custom-home/minecraft-news-panel";
 import { XamlRenderer } from "@/components/custom-home/xaml-renderer";
 import { useOptionalIndependentPage } from "@/components/custom-home/independent-page";
@@ -468,7 +470,7 @@ export function HomeSecondPage({ className }: { className?: string }) {
   return (
     <section
       className={cn(
-        "grid min-h-full grid-cols-1 gap-4 p-4 md:gap-5 md:p-5",
+        "grid min-h-full grid-cols-1 gap-4 p-4 md:h-full md:min-h-0 md:gap-5 md:overflow-hidden md:p-5",
         hideSideColumn
           ? "md:grid-cols-1"
           : "md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]",
@@ -476,8 +478,8 @@ export function HomeSecondPage({ className }: { className?: string }) {
       )}
     >
       {!hideSideColumn ? (
-      <aside className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm">
-        <div className="flex items-start gap-3">
+      <aside className="flex flex-col gap-4 rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm md:h-full md:min-h-0 md:overflow-hidden">
+        <div className="flex shrink-0 items-start gap-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <CalendarDays className="size-5" />
           </div>
@@ -491,7 +493,9 @@ export function HomeSecondPage({ className }: { className?: string }) {
           </div>
         </div>
 
-        <div className="space-y-2">
+        <HomeMonthCalendar className="shrink-0" />
+
+        <div className="shrink-0 space-y-2">
           <p className="text-xs font-medium text-muted-foreground">
             {t("home.customHome.shortcuts")}
           </p>
@@ -516,13 +520,19 @@ export function HomeSecondPage({ className }: { className?: string }) {
             <ExternalLink className="ml-auto size-3.5 opacity-60" />
           </Button>
         </div>
+
+        {customHome.source !== "none" ? (
+          <AsideLatestNews refreshToken={refreshToken} />
+        ) : (
+          <div className="min-h-0 flex-1" aria-hidden="true" />
+        )}
       </aside>
       ) : null}
 
-      <div className="flex min-h-0 flex-col rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm">
+      <div className="flex min-h-0 flex-col rounded-2xl border border-border/70 bg-card/40 p-4 backdrop-blur-sm md:h-full md:overflow-hidden">
         {showXaml ? (
           <>
-            <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">{t("home.customHome.panelTitle")}</h2>
               <Button
                 type="button"
@@ -556,7 +566,7 @@ export function HomeSecondPage({ className }: { className?: string }) {
                 </div>
               </div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+              <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 pt-1">
                 <XamlRenderer
                   xaml={state.xaml}
                   onEvents={dispatchEvents}
@@ -566,7 +576,9 @@ export function HomeSecondPage({ className }: { className?: string }) {
             )}
           </>
         ) : (
-          <MinecraftNewsPanel refreshToken={refreshToken} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <MinecraftNewsPanel refreshToken={refreshToken} />
+          </div>
         )}
       </div>
 

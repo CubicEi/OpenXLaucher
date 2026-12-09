@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Children,
   Fragment,
   useEffect,
   useMemo,
@@ -8,10 +9,12 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, Pickaxe } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronDown, ChevronRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { staggerContainer, staggerItem } from "@/lib/motion";
 import {
   collectXamlEvents,
   type CustomHomeEvent,
@@ -27,10 +30,13 @@ import {
 } from "@/lib/custom-home/resources";
 import {
   borderAttrsToStyle,
+  gridCellAlignmentStyle,
   gridSpan,
   parseGridColumns,
   parseGridRows,
+  thicknessToCss,
   xamlAttrsToStyle,
+  mapForeground,
 } from "@/lib/custom-home/style-map";
 import type { XamlNode } from "@/lib/custom-home/types";
 import { useI18n } from "@/components/i18n/use-i18n";
@@ -42,6 +48,66 @@ function nodeText(node: XamlNode): string {
   if (node.attrs.Text) return node.attrs.Text;
   if (node.text) return node.text;
   return node.children.map(nodeText).join("");
+}
+
+/** Decode WPF/XML text: `{}` escape, `&#x000A;` / `&quot;` etc. → real characters. */
+function decodeXamlPlainText(raw: string): string {
+  let s = raw;
+  if (s.startsWith("{}")) s = s.slice(2);
+  return s
+    .replace(/&#x([0-9a-fA-F]+);/gi, (_, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_, dec: string) =>
+      String.fromCodePoint(Number(dec)),
+    )
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function extractBlockCodePanel(root: XamlNode): { title: string; body: string } {
+  let title = "";
+  let body = "";
+  const walk = (n: XamlNode) => {
+    const tag = n.tag.toLowerCase();
+    if (tag === "textblock" && !title) {
+      title = decodeXamlPlainText(n.attrs.Text ?? nodeText(n) ?? "").trim();
+    }
+    if (tag === "textbox" && !body) {
+      body = decodeXamlPlainText(n.attrs.Text ?? nodeText(n) ?? "");
+    }
+    for (const child of n.children) walk(child);
+  };
+  walk(root);
+  return { title, body };
+}
+
+/** Single multi-line code box matching InlineCode look; title left, theme color. */
+function BlockCodePanelView({
+  title,
+  body,
+  style,
+}: {
+  title?: string;
+  body: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className="my-2 overflow-x-auto rounded-md border border-border/40 bg-muted/70 px-3 py-2"
+      style={style}
+    >
+      {title ? (
+        <div className="mb-1 text-left text-sm font-medium text-primary">{title}</div>
+      ) : null}
+      <pre className="m-0 whitespace-pre-wrap font-mono text-sm leading-[1.2] text-foreground">
+        {body}
+      </pre>
+    </div>
+  );
 }
 
 function gridColumnIndex(attrs: XamlNode["attrs"]): number | undefined {
@@ -131,6 +197,46 @@ function truthyAttr(...values: Array<string | undefined>): boolean {
   return values.some((v) => /^(true|1)$/i.test(v ?? ""));
 }
 
+/**
+ * PCL icons use mixed coordinate systems (1024×1024, ~512 Wiki glyph, 16×16 Octicons).
+ * Hardcoding 0 0 1024 1024 shrinks mid-size paths like WikiIcon.
+ */
+function estimatePathViewBox(path: string): string {
+  const nums = [...path.matchAll(/-?\d*\.?\d+(?:e[-+]?\d+)?/gi)].map((m) =>
+    Number(m[0]),
+  );
+  if (nums.length < 4) return "0 0 1024 1024";
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  // Treat consecutive numbers as loose x/y samples — good enough for icon paths.
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const x = nums[i]!;
+    const y = nums[i + 1]!;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return "0 0 1024 1024";
+
+  const maxCoord = Math.max(Math.abs(minX), Math.abs(minY), Math.abs(maxX), Math.abs(maxY));
+  if (maxCoord > 700) return "0 0 1024 1024";
+  if (maxCoord <= 24) return "0 0 16 16";
+
+  const pad = Math.max(2, (maxX - minX) * 0.04, (maxY - minY) * 0.04);
+  const x0 = Math.min(0, minX) - (minX < 8 ? 0 : pad);
+  const y0 = Math.min(0, minY) - (minY < 8 ? 0 : pad);
+  const w = Math.max(maxX - x0 + pad, 1);
+  const h = Math.max(maxY - y0 + pad, 1);
+  // Square viewBox keeps icon optically centered in size-* boxes.
+  const side = Math.ceil(Math.max(w, h));
+  return `${x0} ${y0} ${side} ${side}`;
+}
+
 function LogoSvg({
   path,
   scale = 1,
@@ -140,9 +246,10 @@ function LogoSvg({
   scale?: number;
   className?: string;
 }) {
+  const viewBox = estimatePathViewBox(path);
   return (
     <svg
-      viewBox="0 0 1024 1024"
+      viewBox={viewBox}
       className={cn("size-4 shrink-0", className)}
       style={{ transform: scale !== 1 ? `scale(${scale})` : undefined }}
       aria-hidden
@@ -267,6 +374,57 @@ function XamlImage({
   );
 }
 
+function MyCardExpandBody({
+  open,
+  expandSeq,
+  staggerOnMount,
+  contentClassName,
+  children,
+}: {
+  open: boolean;
+  /** Bumps on each expand so stagger replays. */
+  expandSeq: number;
+  /** False when card starts open — avoid first-paint stagger flash. */
+  staggerOnMount: boolean;
+  contentClassName?: string;
+  children: ReactNode;
+}) {
+  const items = Children.toArray(children);
+  return (
+    <AnimatePresence initial={false}>
+      {open ? (
+        <motion.div
+          key="mycard-expand"
+          className="overflow-hidden"
+          initial={{ height: 0, opacity: 0.85 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={{
+            height: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+            opacity: { duration: 0.14 },
+          }}
+        >
+          <CardContent className={contentClassName}>
+            <motion.div
+              key={`stagger-${expandSeq}`}
+              className="flex flex-col"
+              variants={staggerContainer}
+              initial={staggerOnMount ? "initial" : false}
+              animate="animate"
+            >
+              {items.map((child, index) => (
+                <motion.div key={index} variants={staggerItem}>
+                  {child}
+                </motion.div>
+              ))}
+            </motion.div>
+          </CardContent>
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
 function MyCardView({
   node,
   renderChildren,
@@ -282,23 +440,74 @@ function MyCardView({
   const defaultSwaped = truthyAttr(attrs.IsSwapped, attrs.IsSwaped);
   const [swaped, setSwaped] = useState(defaultSwaped);
   const [seenDefault, setSeenDefault] = useState(defaultSwaped);
+  const [expandSeq, setExpandSeq] = useState(0);
   if (seenDefault !== defaultSwaped) {
     setSeenDefault(defaultSwaped);
     setSwaped(defaultSwaped);
   }
-  const title = attrs.Title ?? "";
+  const title = (attrs.Title ?? "").trim();
+  const styleKey = (parseStaticResourceKey(attrs.Style) ?? "").toLowerCase();
   const style = xamlAttrsToStyle(attrs);
   const events = collectXamlEvents(node);
+  // Generic PCL cards: Title / CanSwap / Style=Card.
+  // Untitled shells (hint Border, footer chrome, etc.) render transparent — no bg-card.
+  const useCardChrome = Boolean(title) || canSwap || styleKey === "card";
+  const kids = filterRenderableChildren(node);
+  const bodyNodes = renderChildren(kids);
+  const contentClassName = cn("px-0 pb-1", title ? "pt-0" : "pt-3");
+  // Stagger when expanding from collapsed, or when the card starts collapsed.
+  const staggerOnMount = expandSeq > 0 || defaultSwaped;
 
   const toggle = () => {
-    if (canSwap) setSwaped((v) => !v);
+    if (canSwap) {
+      setSwaped((collapsed) => {
+        if (collapsed) setExpandSeq((n) => n + 1);
+        return !collapsed;
+      });
+    }
     if (events.length && onEvents) void onEvents(events);
   };
 
+  if (!useCardChrome) {
+    // PCL often uses Margin top -2 on hint shells; negative top clips BorderThickness.
+    const shellStyle: CSSProperties = { ...style, overflow: "visible" };
+    const marginRaw = attrs.Margin?.trim();
+    if (marginRaw) {
+      const parts = marginRaw.split(",").map((p) => Number(p.trim()));
+      if (parts.length >= 4 && Number.isFinite(parts[1]) && parts[1]! < 0) {
+        shellStyle.margin = thicknessToCss(
+          `${parts[0]},0,${parts[2]},${parts[3]}`,
+        );
+      } else if (
+        parts.length === 2 &&
+        Number.isFinite(parts[1]) &&
+        parts[1]! < 0
+      ) {
+        shellStyle.margin = thicknessToCss(`${parts[0]},0`);
+      }
+    }
+    return (
+      <div
+        className="bg-transparent shadow-none ring-0"
+        style={shellStyle}
+        data-xaml-clickable={events.length ? "" : undefined}
+        onClick={
+          events.length
+            ? () => {
+                void onEvents?.(events);
+              }
+            : undefined
+        }
+      >
+        {bodyNodes}
+      </div>
+    );
+  }
+
   return (
-    <Card className="shadow-sm" style={style}>
+    <Card className="gap-0 py-0 shadow-sm" style={style}>
       {(title || canSwap) && (
-        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 px-4 py-2.5">
           <CardTitle className="text-sm font-semibold">{title}</CardTitle>
           {canSwap ? (
             <button
@@ -316,10 +525,17 @@ function MyCardView({
           ) : null}
         </CardHeader>
       )}
-      {!swaped && (
-        <CardContent className={cn(!title && "pt-4")}>
-          {renderChildren(filterRenderableChildren(node))}
-        </CardContent>
+      {canSwap ? (
+        <MyCardExpandBody
+          open={!swaped}
+          expandSeq={expandSeq}
+          staggerOnMount={staggerOnMount}
+          contentClassName={contentClassName}
+        >
+          {bodyNodes}
+        </MyCardExpandBody>
+      ) : (
+        <CardContent className={contentClassName}>{bodyNodes}</CardContent>
       )}
     </Card>
   );
@@ -529,7 +745,7 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       return (
         <div
           key={key}
-          className="text-sm leading-relaxed text-foreground"
+          className="text-sm leading-[1.2] text-foreground"
           style={style}
         >
           {renderChildren(filterFlowBlockChildren(node))}
@@ -537,11 +753,13 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       );
     case "paragraph": {
       const kids = filterRenderableChildren(node);
+      // Prefer 1.2 line-height; drop WPF LineHeight px if present so CSS leading wins.
+      const paragraphStyle: CSSProperties = { ...style, lineHeight: 1.2 };
       return (
         <p
           key={key}
-          className="whitespace-pre-wrap text-sm leading-relaxed text-foreground"
-          style={style}
+          className="whitespace-pre-wrap text-sm leading-[1.2] text-foreground"
+          style={paragraphStyle}
         >
           {kids.length > 0 ? renderChildren(kids) : nodeText(styledNode)}
         </p>
@@ -581,14 +799,14 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       // TargetType List usually sets Margin="20,6,0,6" — nested lists accumulate indent.
       const listStyle: CSSProperties = {
         marginLeft: "1.25rem",
-        marginTop: "0.35rem",
-        marginBottom: "0.35rem",
+        marginTop: "0.25rem",
+        marginBottom: "0.25rem",
         ...style,
       };
       return (
         <ul
           key={key}
-          className="flex list-none flex-col gap-1"
+          className="flex list-none flex-col gap-0.5"
           style={listStyle}
         >
           {renderChildren(filterRenderableChildren(node))}
@@ -597,12 +815,17 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
     }
     case "listitem":
       return (
-        <li key={key} className="flex items-start gap-2 text-sm" style={style}>
+        <li
+          key={key}
+          className="flex items-start gap-2 text-sm leading-[1.2]"
+          style={style}
+        >
+          {/* Align dot to first-line cap box at 1.2 leading (text-sm ≈ 0.875rem). */}
           <span
-            className="mt-[0.55em] size-1.5 shrink-0 rounded-full bg-primary"
+            className="mt-[0.35em] size-1.5 shrink-0 rounded-full bg-primary"
             aria-hidden
           />
-          <div className="min-w-0 flex-1 [&_p]:my-0">
+          <div className="min-w-0 flex-1 leading-[1.2] [&_p]:!my-0 [&_p]:leading-[1.2]">
             {renderChildren(filterRenderableChildren(node))}
           </div>
         </li>
@@ -612,7 +835,7 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       const styleKey = (
         parseStaticResourceKey(node.attrs.Style) ?? ""
       ).toLowerCase();
-      const text = nodeText(styledNode);
+      const text = decodeXamlPlainText(node.attrs.Text ?? nodeText(styledNode));
       if (styleKey === "inlinecode" || styleKey.includes("inline")) {
         const inlineStyle: CSSProperties = { ...style };
         delete inlineStyle.height;
@@ -628,16 +851,13 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
         );
       }
       if (styleKey === "blockcode" || styleKey.includes("block")) {
-        const blockStyle: CSSProperties = { ...style };
-        delete blockStyle.height;
+        // Prefer parent BlockCodeBorder panel; standalone still uses one unified box.
         return (
-          <pre
+          <BlockCodePanelView
             key={key}
-            className="my-2 overflow-x-auto whitespace-pre-wrap rounded-md border border-border/40 bg-muted/60 px-4 py-3 font-mono text-sm leading-relaxed text-foreground"
-            style={blockStyle}
-          >
-            {text}
-          </pre>
+            body={text}
+            style={{ ...style, height: undefined }}
+          />
         );
       }
       return (
@@ -687,6 +907,38 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
     case "stackpanel": {
       const horizontal = /^horizontal$/i.test(attrs.Orientation ?? "");
       // Prefer margin-driven spacing (WPF) so negative margins can overlay badges.
+      // PCL ContentStack uses top=40 to clear an overlaid card title; OpenX title is in CardHeader.
+      const styleKey = (parseStaticResourceKey(node.attrs.Style) ?? "").toLowerCase();
+      let panelStyle: CSSProperties = style;
+      if (styleKey === "contentstack") {
+        panelStyle = {
+          ...style,
+          margin: undefined,
+          marginLeft: 20,
+          marginRight: 20,
+          marginTop: 8,
+          marginBottom: 16,
+        };
+      } else {
+        // Root Custom.xaml often uses Margin="0,-10,0,0" to tuck under PCL chrome.
+        // Under OpenX panel title + overflow-y-auto that pulls the first Border into the clip edge.
+        const marginRaw = (node.attrs.Margin ?? attrs.Margin ?? "").trim();
+        if (marginRaw) {
+          const parts = marginRaw.split(",").map((p) => Number(p.trim()));
+          if (
+            parts.length >= 4 &&
+            parts[0] === 0 &&
+            parts[2] === 0 &&
+            Number.isFinite(parts[1]) &&
+            parts[1]! < 0
+          ) {
+            panelStyle = {
+              ...style,
+              margin: thicknessToCss(`0,0,0,${parts[3] ?? 0}`),
+            };
+          }
+        }
+      }
       return (
         <div
           key={key}
@@ -694,7 +946,7 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
             "flex",
             horizontal ? "flex-row flex-wrap items-center" : "flex-col",
           )}
-          style={style}
+          style={panelStyle}
         >
           {renderChildren(filterRenderableChildren(node))}
         </div>
@@ -728,13 +980,34 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
           {renderChildren(filterRenderableChildren(node))}
         </div>
       );
+    case "blockuicontainer":
+      return (
+        <Fragment key={key}>{renderChildren(filterRenderableChildren(node))}</Fragment>
+      );
     case "border": {
+      const borderStyleKey = (
+        parseStaticResourceKey(node.attrs.Style) ?? ""
+      ).toLowerCase();
+      // PCL BlockCodeBorder + title TextBlock + BlockCode TextBox → one InlineCode-like multi-line box.
+      if (borderStyleKey === "blockcodeborder" || borderStyleKey.includes("blockcode")) {
+        const { title, body } = extractBlockCodePanel(node);
+        return (
+          <BlockCodePanelView
+            key={key}
+            title={title}
+            body={body}
+          />
+        );
+      }
       const borderStyle = borderAttrsToStyle(attrs);
       const stretchFill = /^uniformtofill$/i.test(attrs.Stretch ?? "");
       return (
         <div
           key={key}
-          className={cn(stretchFill && "overflow-hidden")}
+          className={cn(
+            "box-border",
+            stretchFill ? "overflow-hidden" : "overflow-visible",
+          )}
           style={borderStyle}
         >
           {renderChildren(filterRenderableChildren(node))}
@@ -744,38 +1017,50 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
     case "grid": {
       const columns = parseGridColumns(extractColumnDefinitions(node));
       const rows = parseGridRows(extractRowDefinitions(node));
+      const gridKids = filterRenderableChildren(node);
+      // WPF default: missing Grid.Row/Column → (0,0); multiple children overlay in one cell.
+      const anyExplicitCell = gridKids.some(
+        (child) =>
+          gridColumnIndex(child.attrs) != null || gridRowIndex(child.attrs) != null,
+      );
+      const placements = gridKids.map((child, index) => {
+        const col = gridColumnIndex(child.attrs) ?? 1;
+        const row = gridRowIndex(child.attrs) ?? 1;
+        return { child, index, col, row };
+      });
+      const cellCounts = new Map<string, number>();
+      for (const p of placements) {
+        const cellKey = `${p.col}:${p.row}`;
+        cellCounts.set(cellKey, (cellCounts.get(cellKey) ?? 0) + 1);
+      }
       return (
         <div
           key={key}
-          className="grid gap-2"
+          className={cn("grid", anyExplicitCell ? "gap-2" : "gap-0")}
           style={{
             ...style,
             gridTemplateColumns: columns,
             ...(rows ? { gridTemplateRows: rows } : null),
           }}
         >
-          {filterRenderableChildren(node).map((child, index) => {
-            const col = gridColumnIndex(child.attrs);
-            const row = gridRowIndex(child.attrs);
+          {placements.map(({ child, index, col, row }) => {
             const colSpan = gridSpan(child.attrs, "column");
             const rowSpan = gridSpan(child.attrs, "row");
-            const childStyle: CSSProperties = {};
-            if (col != null && colSpan) {
-              childStyle.gridColumn = `${col} / span ${colSpan}`;
-            } else if (col != null) {
-              childStyle.gridColumn = col;
-            } else if (colSpan) {
-              childStyle.gridColumn = `span ${colSpan}`;
-            }
-            if (row != null && rowSpan) {
-              childStyle.gridRow = `${row} / span ${rowSpan}`;
-            } else if (row != null) {
-              childStyle.gridRow = row;
-            } else if (rowSpan) {
-              childStyle.gridRow = `span ${rowSpan}`;
-            }
+            const overlay = (cellCounts.get(`${col}:${row}`) ?? 0) > 1;
+            const childStyle: CSSProperties = {
+              gridColumn: colSpan ? `${col} / span ${colSpan}` : col,
+              gridRow: rowSpan ? `${row} / span ${rowSpan}` : row,
+              // Alignment belongs on the cell wrapper; inner styles alone still stretch and block clicks.
+              ...gridCellAlignmentStyle(child.attrs),
+              // WPF null Background passes hits through; CSS stretched boxes do not.
+              ...(overlay ? { pointerEvents: "none" as const } : null),
+            };
             return (
-              <div key={`${key}-cell-${index}`} style={childStyle}>
+              <div
+                key={`${key}-cell-${index}`}
+                data-xaml-overlay-cell={overlay ? "" : undefined}
+                style={childStyle}
+              >
                 {renderNode(child, `${key}-c${index}`, ctx)}
               </div>
             );
@@ -784,8 +1069,22 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
       );
     }
     case "textblock": {
+      const fgRaw = node.attrs.Foreground ?? attrs.Foreground ?? "";
+      const mappedFg = mapForeground(fgRaw);
+      // PCL news hint stacks a fully transparent twin TextBlock — skip so it doesn't add height.
+      if (
+        mappedFg === "transparent" ||
+        /^#00000000$/i.test(fgRaw.trim()) ||
+        /^transparent$/i.test(fgRaw.trim())
+      ) {
+        return null;
+      }
       return (
-        <p key={key} className="text-sm leading-relaxed text-foreground" style={style}>
+        <p
+          key={key}
+          className="text-sm leading-[1.2] text-foreground"
+          style={style}
+        >
           {nodeText(styledNode)}
         </p>
       );
@@ -819,6 +1118,7 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
         />
       );
     case "myhint": {
+      const hintEvents = collectXamlEvents(styledNode);
       return (
         <div
           key={key}
@@ -827,9 +1127,9 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
             hintThemeClass(styledNode),
           )}
           style={style}
+          data-xaml-clickable={hintEvents.length ? "" : undefined}
           onClick={() => {
-            const events = collectXamlEvents(styledNode);
-            if (events.length) void ctx.onEvents?.(events);
+            if (hintEvents.length) void ctx.onEvents?.(hintEvents);
           }}
         >
           {nodeText(styledNode)}
@@ -877,16 +1177,16 @@ function renderNode(node: XamlNode, key: string, ctx: RenderCtx): ReactNode {
         />
       );
     case "myloading": {
-      // Skip GIF/animation; keep the Text placeholder (e.g. 翻译施工中).
+      // Use the same spinning ring as aggregate search; keep the Text caption.
       const text = nodeText(styledNode) || attrs.Text || "";
       return (
         <div
           key={key}
-          className="flex flex-col items-center justify-center gap-2 py-6 text-primary"
+          className="flex flex-col items-center justify-center gap-3 py-6 text-muted-foreground"
           style={style}
         >
-          <Pickaxe className="size-10 opacity-80" aria-hidden />
-          {text ? <span className="text-sm font-medium">{text}</span> : null}
+          <Loader2 className="size-8 animate-spin text-primary" aria-hidden />
+          {text ? <span className="text-sm font-medium text-primary">{text}</span> : null}
         </div>
       );
     }
@@ -969,7 +1269,17 @@ export function XamlRenderer({
   };
 
   return (
-    <div className={cn("flex flex-col gap-3", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-3",
+        // Overlay Grid cells use pointer-events:none; restore hits on interactive controls.
+        "[&_[data-xaml-overlay-cell]_button]:pointer-events-auto",
+        "[&_[data-xaml-overlay-cell]_a]:pointer-events-auto",
+        "[&_[data-xaml-overlay-cell]_[role=button]]:pointer-events-auto",
+        "[&_[data-xaml-overlay-cell]_[data-xaml-clickable]]:pointer-events-auto",
+        className,
+      )}
+    >
       {nodes.map((node, index) => renderNode(node, `root-${index}`, ctx))}
     </div>
   );

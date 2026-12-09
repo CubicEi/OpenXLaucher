@@ -80,6 +80,47 @@ function mapAlignment(
 }
 
 /**
+ * CSS Grid cell placement for WPF HorizontalAlignment / VerticalAlignment.
+ * Unlike flex `mapAlignment`, horizontal → justify-self, vertical → align-self only.
+ */
+export function gridCellAlignmentStyle(attrs: XamlAttrMap): CSSProperties {
+  const style: CSSProperties = {};
+  switch ((attrs.HorizontalAlignment ?? "").toLowerCase()) {
+    case "left":
+      style.justifySelf = "start";
+      break;
+    case "right":
+      style.justifySelf = "end";
+      break;
+    case "center":
+      style.justifySelf = "center";
+      break;
+    case "stretch":
+      style.justifySelf = "stretch";
+      break;
+    default:
+      break;
+  }
+  switch ((attrs.VerticalAlignment ?? "").toLowerCase()) {
+    case "top":
+      style.alignSelf = "start";
+      break;
+    case "bottom":
+      style.alignSelf = "end";
+      break;
+    case "center":
+      style.alignSelf = "center";
+      break;
+    case "stretch":
+      style.alignSelf = "stretch";
+      break;
+    default:
+      break;
+  }
+  return style;
+}
+
+/**
  * Convert WPF/PCL hex colors to CSS.
  * WPF uses `#AARRGGBB` (or `#RGB` / `#RRGGBB`); CSS 8-digit hex is `#RRGGBBAA`.
  * Passing WPF `#FF000000` (opaque black) through unchanged makes CSS treat it as

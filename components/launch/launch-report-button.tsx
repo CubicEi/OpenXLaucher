@@ -121,7 +121,7 @@ export function LaunchReportButton() {
         <Button
           size="sm"
           variant={failed ? "destructive" : "outline"}
-          className="w-full gap-2 text-xs"
+          className="w-full gap-1.5 text-xs"
           disabled={!hasSomethingToReport}
         >
           {report.finalStatus === "in_progress" ? (
@@ -246,6 +246,12 @@ export function LaunchReportButton() {
             </Card>
           </div>
 
+          {displayLogs.length > 0 && <FullLaunchLogsSection logs={displayLogs} t={t} />}
+
+          {report.log4jLogs && report.log4jLogs.length > 0 && (
+            <Log4jLogsSection logs={report.log4jLogs} t={t} />
+          )}
+
           {report.errorSamples.length > 0 && (
             <Card size="sm">
               <CardHeader className="pb-2">
@@ -267,14 +273,6 @@ export function LaunchReportButton() {
             </Card>
           )}
 
-          {/* Log4j logs with problem association */}
-          {report.log4jLogs && report.log4jLogs.length > 0 && (
-            <Log4jLogsSection logs={report.log4jLogs} t={t} />
-          )}
-
-          {displayLogs.length > 0 && <FullLaunchLogsSection logs={displayLogs} t={t} />}
-
-          {/* Launch parameters */}
           {report.launchParameters && (
             <Card size="sm">
               <CardHeader className="pb-2">
