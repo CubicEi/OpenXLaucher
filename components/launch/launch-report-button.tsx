@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,12 +13,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useLaunchContext } from "@/components/launch/launch-provider";
 import { useI18n, type TranslationKey } from "@/components/i18n/use-i18n";
+import { useCornerNotice } from "@/components/global/corner-notice";
 import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
   Code,
-  Copy,
   Download,
   FileBarChart,
   Flag,
@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { formatDuration } from "@/components/launch/launch-analyzer";
 import { cn } from "@/lib/utils";
+import { isTauriRuntime } from "@/lib/tauri-runtime";
 import type { LaunchAnalysisReport, LaunchLogEntry, Log4jLogEntry } from "@/types";
 
 type ReportFinalStatus = LaunchAnalysisReport["finalStatus"];
@@ -42,93 +43,73 @@ const FINAL_STATUS_KEYS: Record<ReportFinalStatus, string> = {
   idle: "launch.report.statusIdle",
   timeout: "launch.report.statusTimeout",
   cancelled: "launch.report.statusCancelled",
+  crashed: "launch.report.statusCrashed",
+  normal: "launch.report.statusNormal",
+  terminated: "launch.report.statusTerminated",
 } as const;
-
-function copyText(text: string) {
-  try {
-    void navigator.clipboard?.writeText(text);
-  } catch {
-    /* ignore */
-  }
-}
-
-function reportToPlainText(report: LaunchAnalysisReport): string {
-  const lines: string[] = [];
-  lines.push("=== Minecraft Launch Report ===");
-  lines.push(`Status: ${report.finalStatus}`);
-  if (report.exitCode != null) lines.push(`Exit code: ${report.exitCode}`);
-  if (report.startedAt) lines.push(`Started: ${new Date(report.startedAt).toLocaleString()}`);
-  if (report.endedAt) lines.push(`Ended:   ${new Date(report.endedAt).toLocaleString()}`);
-  lines.push(`Total duration: ${formatDuration(report.totalDurationMs)}`);
-  lines.push("");
-  lines.push("--- Stage Breakdown ---");
-  for (const s of report.stages) {
-    const mark = s.completed ? "[OK]" : s.enteredAt ? "--" : "  ";
-    lines.push(`${mark} ${s.name.padEnd(18)} ${formatDuration(s.durationMs).padStart(10)}  (${s.logCount} logs)`);
-  }
-  lines.push("");
-  lines.push("--- Overview ---");
-  if (report.detectedMcVersion) lines.push(`MC version: ${report.detectedMcVersion}`);
-  if (report.detectedLoader) lines.push(`Loader:     ${report.detectedLoader}`);
-  if (report.detectedModCount != null) lines.push(`Mod count:  ${report.detectedModCount}`);
-  lines.push(`Warnings:  ${report.warnCount}`);
-  lines.push(`Errors:    ${report.errorCount}`);
-  lines.push(`Log lines: ${report.totalLogLines}`);
-  if (report.errorSamples.length) {
-    lines.push("");
-    lines.push("--- Error samples ---");
-    for (const e of report.errorSamples) lines.push(`- ${e}`);
-  }
-  if (report.failureHints.length) {
-    lines.push("");
-    lines.push("--- Hints ---");
-    for (const h of report.failureHints) lines.push(`- ${h}`);
-  }
-  if (report.log4jLogs && report.log4jLogs.length > 0) {
-    lines.push("");
-    lines.push("--- Log4j Logs ---");
-    for (const l of report.log4jLogs) {
-      lines.push(`[${l.level}] ${l.timestamp} ${l.logger ?? ""} ${l.message}${l.relatedProblem ? " | " + l.relatedProblem : ""}`);
-    }
-  }
-  if (report.launchParameters) {
-    lines.push("");
-    lines.push("--- Launch Parameters ---");
-    lines.push(report.launchParameters);
-  }
-  return lines.join("\n");
-}
 
 const FAILURE_STATUSES: Set<LaunchAnalysisReport["finalStatus"]> = new Set([
   "error",
   "timeout",
+  "crashed",
 ]);
 
 export function LaunchReportButton() {
   const { t } = useI18n();
-  const { generateReport, logs, exportLaunchReport } = useLaunchContext();
+  const { pushNotice } = useCornerNotice();
+  const { generateReport, logs, exportLaunchReport, lastCompletedSession, status } =
+    useLaunchContext();
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportPath, setExportPath] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const report = useMemo<LaunchAnalysisReport>(
     () => generateReport(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [logs, generateReport],
+    [logs, generateReport, lastCompletedSession, status, nowTick],
   );
 
-  const hasSomethingToReport = logs.length > 0;
+  const displayLogs = report.reportLogs ?? logs;
+  const isLive =
+    report.finalStatus === "running" || report.finalStatus === "in_progress";
+
+  useEffect(() => {
+    if (!open || !isLive) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [open, isLive]);
+
+  const hasSomethingToReport =
+    displayLogs.length > 0 || lastCompletedSession != null;
   const failed =
     report.finalStatus !== "cancelled" &&
+    report.finalStatus !== "terminated" &&
     (FAILURE_STATUSES.has(report.finalStatus) || report.errorCount > 0);
 
   const handleExportZip = async () => {
+    if (!isTauriRuntime()) return;
     setExporting(true);
-    setExportPath(null);
     try {
-      const path = await exportLaunchReport();
-      setExportPath(path);
+      const defaultName =
+        report.reportFileName ??
+        lastCompletedSession?.reportFileName ??
+        `launch-report-${report.startedAt ?? Date.now()}.zip`;
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dest = await save({
+        defaultPath: defaultName,
+        filters: [{ name: "ZIP", extensions: ["zip"] }],
+      });
+      if (!dest) return;
+      await exportLaunchReport(dest);
+      pushNotice({
+        variant: "success",
+        message: t("launch.report.exportSuccess"),
+      });
     } catch (err) {
       console.error("导出启动报告失败:", err);
+      pushNotice({
+        variant: "error",
+        message: t("launch.report.exportFailed"),
+      });
     } finally {
       setExporting(false);
     }
@@ -140,7 +121,7 @@ export function LaunchReportButton() {
         <Button
           size="sm"
           variant={failed ? "destructive" : "outline"}
-          className="w-full gap-2 text-xs"
+          className="w-full gap-1.5 text-xs"
           disabled={!hasSomethingToReport}
         >
           {report.finalStatus === "in_progress" ? (
@@ -170,53 +151,23 @@ export function LaunchReportButton() {
               <FileBarChart className="size-4 text-primary" />
               {t("launch.report.launchAnalysisReport")}
             </DialogTitle>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2 text-xs"
-                onClick={() => copyText(reportToPlainText(report))}
-              >
-                <Copy className="size-3.5 mr-1" />
-                {t("launch.report.copyText")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2 text-xs"
-                onClick={() => {
-                  const blob = new Blob([reportToPlainText(report)], {
-                    type: "text/plain;charset=utf-8",
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = `launch-report-${report.startedAt ?? Date.now()}.txt`;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
-              >
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-8 px-2 text-xs"
+              onClick={() => void handleExportZip()}
+              disabled={exporting}
+            >
+              {exporting ? (
+                <Loader2 className="size-3.5 mr-1 animate-spin" />
+              ) : (
                 <Download className="size-3.5 mr-1" />
-                {t("launch.report.exportTxt")}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2 text-xs"
-                onClick={handleExportZip}
-                disabled={exporting}
-              >
-                {exporting ? (
-                  <Loader2 className="size-3.5 mr-1 animate-spin" />
-                ) : (
-                  <Download className="size-3.5 mr-1" />
-                )}
-                {exporting ? t("launch.report.exporting") : t("launch.report.exportZip")}
-              </Button>
-            </div>
+              )}
+              {exporting ? t("launch.report.exporting") : t("launch.report.exportZip")}
+            </Button>
           </div>
         </DialogHeader>
-        <div className="px-6 pb-6 overflow-y-auto space-y-4 flex-1 min-h-0">
+        <div className="px-6 pt-4 pb-6 overflow-y-auto space-y-4 flex-1 min-h-0">
           {/* Summary cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <Card size="sm">
@@ -228,11 +179,16 @@ export function LaunchReportButton() {
               </CardHeader>
               <CardContent>
                 <div className="flex items-center gap-2">
-                  {report.finalStatus === "error" || report.finalStatus === "timeout" ? (
+                  {report.finalStatus === "error" ||
+                  report.finalStatus === "timeout" ||
+                  report.finalStatus === "crashed" ? (
                     <XCircle className="size-4 text-destructive" />
-                  ) : report.finalStatus === "cancelled" ? (
+                  ) : report.finalStatus === "cancelled" ||
+                    report.finalStatus === "terminated" ? (
                     <Square className="size-4 text-muted-foreground" />
-                  ) : report.finalStatus === "running" || report.finalStatus === "stopped" ? (
+                  ) : report.finalStatus === "running" ||
+                    report.finalStatus === "stopped" ||
+                    report.finalStatus === "normal" ? (
                     <CheckCircle2 className="size-4 text-emerald-500" />
                   ) : report.finalStatus === "in_progress" ? (
                     <Play className="size-4 text-primary" />
@@ -240,11 +196,12 @@ export function LaunchReportButton() {
                     <Loader2 className="size-4 text-muted-foreground" />
                   )}
                   <span className="text-sm font-semibold">
-                    {t(FINAL_STATUS_KEYS[report.finalStatus] as any)}
+                    {t(FINAL_STATUS_KEYS[report.finalStatus] as TranslationKey)}
                   </span>
                 </div>
               </CardContent>
             </Card>
+
             <Card size="sm">
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs flex items-center gap-1.5">
@@ -253,38 +210,48 @@ export function LaunchReportButton() {
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <span className="text-sm font-mono font-semibold tabular-nums">
-                  {formatDuration(report.totalDurationMs)}
+                <span className="text-sm font-semibold font-mono">
+                  {formatDuration(
+                    isLive && report.startedAt
+                      ? Math.max(0, nowTick - report.startedAt)
+                      : report.totalDurationMs,
+                  )}
                 </span>
               </CardContent>
             </Card>
+
             <Card size="sm">
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs">{t("launch.report.exitCode")}</CardTitle>
               </CardHeader>
               <CardContent>
-                <span className="text-sm font-mono font-semibold tabular-nums">
-                  {report.exitCode == null ? "—" : report.exitCode}
+                <span className="text-sm font-semibold font-mono">
+                  {report.exitCode != null ? report.exitCode : "—"}
                 </span>
               </CardContent>
             </Card>
+
             <Card size="sm">
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs">{t("launch.report.logLines")}</CardTitle>
+                <CardTitle className="text-xs flex items-center gap-1.5">
+                  <List className="size-3.5 text-muted-foreground" />
+                  {t("launch.report.logLines")}
+                </CardTitle>
               </CardHeader>
               <CardContent>
-                <span className="text-sm font-mono font-semibold tabular-nums">
+                <span className="text-sm font-semibold font-mono">
                   {report.totalLogLines.toLocaleString()}
                 </span>
               </CardContent>
             </Card>
           </div>
 
-          {/* Detection overview - REMOVED */}
+          {displayLogs.length > 0 && <FullLaunchLogsSection logs={displayLogs} t={t} />}
 
-          {/* Stage breakdown - REMOVED */}
+          {report.log4jLogs && report.log4jLogs.length > 0 && (
+            <Log4jLogsSection logs={report.log4jLogs} t={t} />
+          )}
 
-          {/* Error samples */}
           {report.errorSamples.length > 0 && (
             <Card size="sm">
               <CardHeader className="pb-2">
@@ -306,52 +273,6 @@ export function LaunchReportButton() {
             </Card>
           )}
 
-          {/* Export success notification */}
-          {exportPath && (
-            <Card size="sm" className="border-emerald-500/30 bg-emerald-500/5">
-              <CardContent className="py-3 px-4 flex items-center gap-3">
-                <CheckCircle2 className="size-4 text-emerald-500 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                    {t("launch.report.exportSuccess")}
-                  </p>
-                  <p className="text-[11px] text-emerald-600/80 dark:text-emerald-500/70 truncate font-mono">
-                    {exportPath}
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Failure hints */}
-          {report.failureHints.length > 0 && (
-            <Card size="sm">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm flex items-center gap-2 text-amber-600">
-                  <AlertTriangle className="size-4" />
-                  {t("launch.report.suggestedFixes")}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1.5">
-                {report.failureHints.map((hint, i) => (
-                  <div
-                    key={i}
-                    className="rounded-lg bg-amber-500/10 border border-amber-500/15 p-2.5 text-[11px] text-amber-700 dark:text-amber-400">
-                    • {hint}
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Log4j logs with problem association */}
-          {report.log4jLogs && report.log4jLogs.length > 0 && (
-            <Log4jLogsSection logs={report.log4jLogs} t={t} />
-          )}
-
-          {logs.length > 0 && <FullLaunchLogsSection logs={logs} t={t} />}
-
-          {/* Launch parameters */}
           {report.launchParameters && (
             <Card size="sm">
               <CardHeader className="pb-2">
@@ -373,142 +294,91 @@ export function LaunchReportButton() {
   );
 }
 
-const launchLogLevelClass: Record<LaunchLogEntry["level"], string> = {
-  info: "text-muted-foreground",
-  warn: "text-amber-500",
-  error: "text-destructive",
-};
-
-function FullLaunchLogsSection({
+function Log4jLogsSection({
   logs,
   t,
 }: {
-  logs: LaunchLogEntry[];
-  t: (key: TranslationKey, values?: Record<string, string | number>) => string;
+  logs: Log4jLogEntry[];
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
 }) {
   return (
     <Card size="sm">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
           <Terminal className="size-4 text-primary" />
-          {t("launch.report.fullLaunchLog")}
-          <span className="text-xs font-normal text-muted-foreground">({logs.length})</span>
+          {t("launch.report.log4jLogs")}
         </CardTitle>
       </CardHeader>
-      <CardContent>
-        <div className="max-h-[min(50vh,28rem)] overflow-y-auto rounded-lg border border-border/50 bg-muted/40 p-3 font-mono text-[11px] leading-relaxed">
-          {logs.map((log) => (
-            <div key={log.id} className="flex gap-2 py-0.5">
-              <span className="shrink-0 text-muted-foreground/70 select-none">[{log.timestamp}]</span>
-              <span className={cn("shrink-0 uppercase select-none", launchLogLevelClass[log.level])}>
-                [{log.level}]
-              </span>
-              <span className={cn("min-w-0 flex-1 break-all whitespace-pre-wrap", launchLogLevelClass[log.level])}>
-                {log.message}
-              </span>
-            </div>
-          ))}
-        </div>
+      <CardContent className="space-y-1 max-h-64 overflow-y-auto">
+        {logs.map((l, i) => (
+          <div
+            key={i}
+            className={cn(
+              "rounded-md px-2 py-1.5 text-[11px] font-mono break-words",
+              l.level === "ERROR" || l.level === "FATAL"
+                ? "bg-destructive/5 text-destructive"
+                : l.level === "WARN"
+                  ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                  : "bg-muted/40 text-muted-foreground",
+            )}
+          >
+            <span className="opacity-70">[{l.timestamp}]</span>{" "}
+            <span className="font-semibold">[{l.level}]</span> {l.message}
+            {l.relatedProblem ? (
+              <div className="mt-0.5 text-[10px] opacity-80">
+                {t("launch.report.relatedProblems")}: {l.relatedProblem}
+              </div>
+            ) : null}
+          </div>
+        ))}
       </CardContent>
     </Card>
   );
 }
 
-function Log4jLogsSection({ logs, t }: { logs: Log4jLogEntry[]; t: (key: TranslationKey, values?: Record<string, string | number>) => string }) {
-  const levelColor = (level: string) => {
-    const l = level.toUpperCase();
-    if (l === "ERROR" || l === "FATAL") return "text-destructive";
-    if (l === "WARN" || l === "WARNING") return "text-amber-500";
-    if (l === "INFO") return "text-emerald-500";
-    return "text-muted-foreground";
-  };
-
-  const levelBg = (level: string) => {
-    const l = level.toUpperCase();
-    if (l === "ERROR" || l === "FATAL") return "bg-destructive/5 border-destructive/10";
-    if (l === "WARN" || l === "WARNING") return "bg-amber-500/5 border-amber-500/10";
-    return "bg-muted/30 border-muted/10";
-  };
-
-  const problems = logs.filter((l) => l.relatedProblem);
-  const others = logs.filter((l) => !l.relatedProblem);
-
+function FullLaunchLogsSection({
+  logs,
+  t,
+}: {
+  logs: LaunchLogEntry[];
+  t: (key: TranslationKey, params?: Record<string, string | number>) => string;
+}) {
+  const MAX_SHOW = 500;
+  const shown = logs.length > MAX_SHOW ? logs.slice(-MAX_SHOW) : logs;
   return (
     <Card size="sm">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm flex items-center gap-2">
-          <List className="size-4 text-primary" />
-          {t("launch.report.log4jLogs")}
-          <span className="text-xs text-muted-foreground font-normal">
-            ({logs.length})
-          </span>
+          <Terminal className="size-4 text-primary" />
+          {t("launch.report.fullLaunchLog")}
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-2 max-h-72 overflow-y-auto">
-        {problems.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {t("launch.report.relatedProblems")}
-            </p>
-            {problems.map((log, i) => (
-              <div
-                key={`prob-${i}`}
-                className={`rounded-lg border p-2 text-[11px] font-mono break-words ${levelBg(log.level)}`}
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <span className={`font-bold ${levelColor(log.level)}`}>
-                    [{log.level}]
-                  </span>
-                  <span className="text-muted-foreground">{log.timestamp}</span>
-                  {log.logger && (
-                    <span className="text-muted-foreground truncate max-w-[200px]">
-                      {log.logger}
-                    </span>
-                  )}
-                </div>
-                <div className="text-foreground/90">{log.message}</div>
-                {log.relatedProblem && (
-                  <div className="mt-1 pt-1 border-t border-border/50 text-amber-600 dark:text-amber-400 text-[10px]">
-                    {log.relatedProblem}
-                  </div>
+      <CardContent>
+        <div className="max-h-72 overflow-y-auto rounded-lg bg-muted/50 p-3 space-y-0.5 text-[11px] font-mono">
+          {logs.length > MAX_SHOW && (
+            <div className="text-muted-foreground pb-1">
+              {t("launch.report.moreLogs", { count: logs.length - MAX_SHOW })}
+            </div>
+          )}
+          {shown.map((log) => (
+            <div key={log.id} className="break-all text-muted-foreground">
+              <span className="opacity-60">[{log.timestamp}]</span>{" "}
+              <span
+                className={cn(
+                  "font-semibold",
+                  log.level === "error"
+                    ? "text-destructive"
+                    : log.level === "warn"
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "",
                 )}
-              </div>
-            ))}
-          </div>
-        )}
-        {others.length > 0 && (
-          <div className="space-y-1.5">
-            {problems.length > 0 && (
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {t("launch.report.otherLogs")}
-              </p>
-            )}
-            {others.slice(0, 20).map((log, i) => (
-              <div
-                key={`other-${i}`}
-                className={`rounded-lg border p-2 text-[11px] font-mono break-words ${levelBg(log.level)}`}
               >
-                <div className="flex items-center gap-2 mb-1">
-                  <span className={`font-bold ${levelColor(log.level)}`}>
-                    [{log.level}]
-                  </span>
-                  <span className="text-muted-foreground">{log.timestamp}</span>
-                  {log.logger && (
-                    <span className="text-muted-foreground truncate max-w-[200px]">
-                      {log.logger}
-                    </span>
-                  )}
-                </div>
-                <div className="text-foreground/90">{log.message}</div>
-              </div>
-            ))}
-            {others.length > 20 && (
-              <p className="text-[10px] text-muted-foreground text-center">
-                {t("launch.report.moreLogs", { count: others.length - 20 })}
-              </p>
-            )}
-          </div>
-        )}
+                [{log.level.toUpperCase()}]
+              </span>{" "}
+              {log.message}
+            </div>
+          ))}
+        </div>
       </CardContent>
     </Card>
   );

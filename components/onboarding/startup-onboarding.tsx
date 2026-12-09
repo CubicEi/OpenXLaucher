@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
+  FolderOpen,
+  HardDrive,
   Loader2,
   PackageOpen,
   RefreshCw,
@@ -13,7 +15,7 @@ import {
 
 import { useAccountContext } from "@/components/accounts/account-provider";
 import { useDownloadManager } from "@/components/download/download-provider";
-import { useI18n } from "@/components/i18n/use-i18n";
+import { useI18n, type TranslationKey } from "@/components/i18n/use-i18n";
 import { useLaunchContext } from "@/components/launch/launch-provider";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,18 +38,23 @@ import {
   versionToLaunchConfig,
   type ParsedVersion,
 } from "@/lib/parsed-version";
-import { readMigratedLocalStorage } from "@/lib/storage-migrate";
 import { cn } from "@/lib/utils";
 import type { InstanceData } from "@/types";
 
-type Step = "welcome" | "account" | "instance";
+type Step = "welcome" | "gameDir" | "account" | "instance";
+
+const STEP_LABEL_KEYS: Record<Step, TranslationKey> = {
+  welcome: "onboarding.stepWelcome",
+  gameDir: "onboarding.stepGameDir",
+  account: "onboarding.stepAccount",
+  instance: "onboarding.stepInstance",
+};
 
 const ACCOUNT_STORAGE_KEY = "openx_accounts";
-const ACCOUNT_LEGACY_KEYS = ["rtl_accounts"] as const;
 
 function hasStoredAccounts(): boolean {
   try {
-    const raw = readMigratedLocalStorage(ACCOUNT_STORAGE_KEY, ACCOUNT_LEGACY_KEYS);
+    const raw = window.localStorage.getItem(ACCOUNT_STORAGE_KEY);
     if (!raw) return false;
     const list = JSON.parse(raw) as unknown[];
     return Array.isArray(list) && list.length > 0;
@@ -65,13 +72,24 @@ export function StartupOnboarding() {
     setManualLoginOpen,
     manualLoginOpen,
   } = useAccountContext();
-  const { config, configLoaded, updateConfig } = useLaunchContext();
+  const {
+    config,
+    configLoaded,
+    updateConfig,
+    gameDirChoicePrompt,
+    submitGameDirChoice,
+  } = useLaunchContext();
   const { tasks } = useDownloadManager();
 
   const [bootstrapped, setBootstrapped] = useState(false);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("welcome");
   const [bannerVisible, setBannerVisible] = useState(false);
+  /** 本次会话需要选择游戏目录（步骤条保留该步） */
+  const [includeGameDir, setIncludeGameDir] = useState(false);
+  /** 开箱早已完成，仅因缺少启动器配置而单独弹出目录选择 */
+  const [gameDirOnly, setGameDirOnly] = useState(false);
+  const [gameDirSubmitting, setGameDirSubmitting] = useState(false);
 
   const [versions, setVersions] = useState<ParsedVersion[]>([]);
   const [versionsLoading, setVersionsLoading] = useState(false);
@@ -91,7 +109,7 @@ export function StartupOnboarding() {
       return;
     }
     if (hasStoredAccounts()) {
-      // 已有账户（含旧版迁来）：不打扰，直接标记完成
+      // 已有账户：不打扰，直接标记完成
       markOnboardingComplete();
       setBootstrapped(true);
       return;
@@ -108,6 +126,36 @@ export function StartupOnboarding() {
     setBootstrapped(true);
   }, []);
 
+  // 首次启动需要选择游戏目录：并入开箱流程（欢迎页之后），开箱已完成时单独弹出该步
+  useEffect(() => {
+    if (!bootstrapped || !gameDirChoicePrompt) return;
+    setIncludeGameDir(true);
+    setGameDirSubmitting(false);
+    if (isOnboardingComplete()) {
+      setGameDirOnly(true);
+      setStep("gameDir");
+      setOpen(true);
+      return;
+    }
+    if (!open || step !== "welcome") {
+      setStep("gameDir");
+      setOpen(true);
+      setBannerVisible(false);
+    }
+  }, [bootstrapped, gameDirChoicePrompt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 目录已确定 → 继续开箱（或关闭单独弹出的目录选择）
+  useEffect(() => {
+    if (gameDirChoicePrompt || step !== "gameDir") return;
+    setGameDirSubmitting(false);
+    if (gameDirOnly) {
+      setGameDirOnly(false);
+      setOpen(false);
+      return;
+    }
+    setStep("account");
+  }, [gameDirChoicePrompt, step, gameDirOnly]);
+
   // 账户登录成功 → 进入实例步
   useEffect(() => {
     if (!bootstrapped || isOnboardingComplete()) return;
@@ -123,10 +171,18 @@ export function StartupOnboarding() {
   // 用户在其它页面自行选好版本后，自动结束开箱
   useEffect(() => {
     if (!bootstrapped || isOnboardingComplete()) return;
+    if (gameDirChoicePrompt) return;
     if (!(selectedProfile || profiles.length > 0)) return;
     if (!config.versionName) return;
     finish();
-  }, [bootstrapped, selectedProfile, profiles.length, config.versionName, finish]);
+  }, [
+    bootstrapped,
+    gameDirChoicePrompt,
+    selectedProfile,
+    profiles.length,
+    config.versionName,
+    finish,
+  ]);
 
   // 若在实例步且已有 versionName，仍展示「完成」即可（不自动强制关闭，让用户点完成或跳过）
   const loadVersions = useCallback(async () => {
@@ -175,7 +231,33 @@ export function StartupOnboarding() {
     (v) => !shouldHideVersionDuringInstall(v.name, tasks),
   );
 
-  const stepIndex = step === "welcome" ? 1 : step === "account" ? 2 : 3;
+  const handleGameDirChoice = async (
+    choice: "standard" | "portable" | "custom" | "recreate" | "relocate",
+  ) => {
+    if (gameDirSubmitting) return;
+    if (choice !== "custom" && choice !== "relocate") {
+      setGameDirSubmitting(true);
+      submitGameDirChoice({ choice });
+      return;
+    }
+    try {
+      const { open: openDialog } = await import("@tauri-apps/plugin-dialog");
+      const picked = await openDialog({ directory: true, multiple: false });
+      if (typeof picked !== "string" || !picked) return;
+      setGameDirSubmitting(true);
+      submitGameDirChoice({ choice, customPath: picked });
+    } catch (error) {
+      console.error("[onboarding] Failed to pick game directory:", error);
+    }
+  };
+
+  const steps: Step[] = gameDirOnly
+    ? ["gameDir"]
+    : includeGameDir
+      ? ["welcome", "gameDir", "account", "instance"]
+      : ["welcome", "account", "instance"];
+  const currentStepPos = Math.max(0, steps.indexOf(step));
+  const stepIndex = currentStepPos + 1;
   // 登录窗打开时隐藏向导，避免挡住 LoginDialog（同为 z-50）
   const dialogOpen = open && !manualLoginOpen;
 
@@ -230,35 +312,23 @@ export function StartupOnboarding() {
             <p className="text-xs text-muted-foreground">
               {t("onboarding.stepOf", {
                 current: String(stepIndex),
-                total: "3",
+                total: String(steps.length),
               })}
             </p>
           </DialogHeader>
 
           <div className="space-y-4 px-5 pb-5">
             <div className="flex gap-2">
-              {(["welcome", "account", "instance"] as const).map((s, i) => {
-                const active = step === s;
-                const done =
-                  (s === "welcome" && step !== "welcome") ||
-                  (s === "account" && step === "instance");
-                return (
-                  <div
-                    key={s}
-                    className={cn(
-                      "h-1.5 flex-1 rounded-full transition-colors",
-                      active || done ? "bg-primary" : "bg-muted",
-                    )}
-                    title={
-                      i === 0
-                        ? t("onboarding.stepWelcome")
-                        : i === 1
-                          ? t("onboarding.stepAccount")
-                          : t("onboarding.stepInstance")
-                    }
-                  />
-                );
-              })}
+              {steps.map((s, i) => (
+                <div
+                  key={s}
+                  className={cn(
+                    "h-1.5 flex-1 rounded-full transition-colors",
+                    i <= currentStepPos ? "bg-primary" : "bg-muted",
+                  )}
+                  title={t(STEP_LABEL_KEYS[s])}
+                />
+              ))}
             </div>
 
             {step === "welcome" && (
@@ -273,9 +343,99 @@ export function StartupOnboarding() {
                     )}
                   </p>
                 </div>
-                <Button className="w-full" onClick={() => setStep("account")}>
+                <Button
+                  className="w-full"
+                  onClick={() => setStep(gameDirChoicePrompt ? "gameDir" : "account")}
+                >
                   {t("onboarding.startSetup")}
                 </Button>
+              </div>
+            )}
+
+            {step === "gameDir" && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-base font-semibold">
+                    {gameDirChoicePrompt?.kind === "missing_dir"
+                      ? t("onboarding.gameDirMissingTitle")
+                      : t("onboarding.gameDirTitle")}
+                  </h3>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {gameDirChoicePrompt?.kind === "missing_dir"
+                      ? t("onboarding.gameDirMissingHint")
+                      : gameDirChoicePrompt?.kind === "standard_or_portable"
+                        ? t("onboarding.gameDirHintWindows")
+                        : t("onboarding.gameDirHintOther")}
+                  </p>
+                  {gameDirChoicePrompt?.kind === "missing_dir" ? (
+                    <p className="mt-1 break-all text-xs text-muted-foreground">
+                      {gameDirChoicePrompt.missingPath}
+                    </p>
+                  ) : null}
+                </div>
+
+                {gameDirChoicePrompt?.kind === "missing_dir" ? (
+                  <div className="space-y-2">
+                    <GameDirOption
+                      icon={<HardDrive className="size-4" />}
+                      title={t("onboarding.gameDirDeletedRecreate")}
+                      note={t("onboarding.gameDirDeletedRecreateNote")}
+                      disabled={gameDirSubmitting}
+                      onClick={() => void handleGameDirChoice("recreate")}
+                    />
+                    <GameDirOption
+                      icon={<FolderOpen className="size-4" />}
+                      title={t("onboarding.gameDirMovedLocate")}
+                      note={t("onboarding.gameDirMovedLocateNote")}
+                      disabled={gameDirSubmitting}
+                      onClick={() => void handleGameDirChoice("relocate")}
+                    />
+                  </div>
+                ) : gameDirChoicePrompt ? (
+                  <div className="space-y-2">
+                    <GameDirOption
+                      icon={<HardDrive className="size-4" />}
+                      title={
+                        gameDirChoicePrompt.kind === "standard_or_custom"
+                          ? t("onboarding.gameDirUseStandardRecommended")
+                          : t("onboarding.gameDirUseStandard")
+                      }
+                      path={gameDirChoicePrompt.standardPath}
+                      highlighted={gameDirChoicePrompt.kind === "standard_or_custom"}
+                      disabled={gameDirSubmitting}
+                      onClick={() => void handleGameDirChoice("standard")}
+                    />
+                    {gameDirChoicePrompt.kind === "standard_or_portable" ? (
+                      <GameDirOption
+                        icon={<FolderOpen className="size-4" />}
+                        title={t("onboarding.gameDirUsePortable")}
+                        path={gameDirChoicePrompt.portablePath}
+                        note={t("onboarding.gameDirPortableNote")}
+                        disabled={gameDirSubmitting}
+                        onClick={() => void handleGameDirChoice("portable")}
+                      />
+                    ) : (
+                      <GameDirOption
+                        icon={<FolderOpen className="size-4" />}
+                        title={t("onboarding.gameDirUseCustom")}
+                        note={t("onboarding.gameDirCustomNote")}
+                        disabled={gameDirSubmitting}
+                        onClick={() => void handleGameDirChoice("custom")}
+                      />
+                    )}
+                  </div>
+                ) : null}
+
+                {gameDirSubmitting || !gameDirChoicePrompt ? (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    {t("onboarding.gameDirApplying")}
+                  </div>
+                ) : gameDirChoicePrompt.error ? (
+                  <p className="text-sm text-destructive">
+                    {t("onboarding.gameDirFailed", { error: gameDirChoicePrompt.error })}
+                  </p>
+                ) : null}
               </div>
             )}
 
@@ -435,5 +595,47 @@ export function StartupOnboarding() {
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+function GameDirOption({
+  icon,
+  title,
+  path,
+  note,
+  highlighted = false,
+  disabled,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  path?: string;
+  note?: string;
+  highlighted?: boolean;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex w-full items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+        "hover:bg-muted/80 disabled:pointer-events-none disabled:opacity-60",
+        highlighted ? "border-primary/60 bg-primary/5" : "border-border",
+      )}
+    >
+      <span className="mt-0.5 shrink-0 text-muted-foreground">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium">{title}</span>
+        {path ? (
+          <span className="block break-all text-xs text-muted-foreground">{path}</span>
+        ) : null}
+        {note ? (
+          <span className="mt-0.5 block text-xs text-muted-foreground">{note}</span>
+        ) : null}
+      </span>
+    </button>
   );
 }

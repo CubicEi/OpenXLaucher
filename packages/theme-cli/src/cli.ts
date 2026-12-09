@@ -89,7 +89,6 @@ export function validateThemeManifest(value: unknown): ThemeValidationIssue[] {
   const engines = isRecord(manifest.engines) ? manifest.engines : {};
   const appEngine =
     (typeof engines.openxlauncher === "string" && engines.openxlauncher) ||
-    (typeof engines.rtlauncher === "string" && engines.rtlauncher) ||
     "";
   if (!appEngine || typeof engines.themeApi !== "string") {
     add("THEME_ENGINES_INVALID", "engines", "openxlauncher and themeApi requirements are required.");

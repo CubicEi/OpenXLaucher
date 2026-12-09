@@ -46,14 +46,6 @@ export const APPEARANCE_BACKGROUND_BOOTSTRAP_SCRIPT = `(function(){
     var hasSyncFrame = !!(existing && existing !== "none");
     if (hasSyncFrame) markActive();
 
-    if (pageBg.imageDataUrl && String(pageBg.imageDataUrl).length > 0 && !hasSyncFrame) {
-      var legacy = String(pageBg.imageDataUrl);
-      fetch(legacy).then(function(r){ return r.blob(); }).then(function(blob){
-        if (blob && blob.size) applyBg(URL.createObjectURL(blob), false);
-      }).catch(function(){});
-      return;
-    }
-
     var DB_NAME = ${JSON.stringify(APPEARANCE_BACKGROUND_DB_NAME)};
     var DB_VER = ${APPEARANCE_BACKGROUND_DB_VERSION};
     var STORE = ${JSON.stringify(APPEARANCE_BACKGROUND_STORE)};

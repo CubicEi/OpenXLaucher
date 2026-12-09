@@ -3,6 +3,9 @@ use crate::handler::launcher::game_process_state::{
     claim_termination_request, clear_process_if_pid, game_process_store, insert_process,
     mark_fully_started_if_pid, reset_termination_request_if_pid, GameProcess,
 };
+use crate::handler::launcher::startup_detection::{
+    line_indicates_client_ready, needs_startup_complete_fallback,
+};
 use crate::handler::mod_update_locks::is_game_dir_mod_update_locked;
 use serde::Serialize;
 use std::{
@@ -10,32 +13,66 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
+    time::{Duration, Instant},
 };
 use serde_json::json;
 use tauri::Emitter;
 
 use crate::handler::launch_trace_log::{launch_trace, launch_trace_error, launch_trace_warn};
 
-/// 检测游戏是否完全启动（模组加载完成即视为成功，不等待世界/主菜单）
-/// 通过 Minecraft 日志中的标志性字符串判断
 fn is_game_fully_started(line: &str) -> bool {
-    // Forge 1.12+: "Forge Mod Loader has successfully loaded N mods"
-    // Forge/NeoForge: "Mod loading complete" / "Early mod loading complete"
-    // 通用: "Mods loaded" / "successfully loaded N mods"
-    // Fabric/Quilt/原版回退（进世界前）: Sound engine / Narrator / Backend LWJGL
-    let lower = line.to_lowercase();
-    lower.contains("forge mod loader has successfully loaded")
-        || lower.contains("successfully loaded") && lower.contains("mods")
-        || lower.contains("mods loaded")
-        || (lower.contains("loading complete") && lower.contains("mod"))
-        || lower.contains("mod loading complete")
-        || lower.contains("early mod loading complete")
-        || lower.contains("sound engine started")
-        || lower.contains("narrator library")
-        || lower.contains("backend library:") && lower.contains("lwjgl")
-        || lower.contains("minecraft client started")
-        || lower.contains("minecraft client has started")
-        || lower.contains("minecraft initialized")
+    line_indicates_client_ready(line)
+}
+
+/// 早期版本与 1.6 以下常将日志写入 `logs/latest.log` 而非 stdout。
+fn spawn_latest_log_watcher(
+    game_dir: PathBuf,
+    pid: u32,
+    app_handle: tauri::AppHandle,
+    started: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    thread::spawn(move || {
+        let log_path = game_dir.join("logs").join("latest.log");
+        let deadline = Instant::now() + Duration::from_secs(180);
+        let mut processed_lines = 0usize;
+        while Instant::now() < deadline {
+            if let Ok(content) = std::fs::read_to_string(&log_path) {
+                let lines: Vec<&str> = content.lines().collect();
+                for line in lines.iter().skip(processed_lines) {
+                    if is_game_fully_started(line) && claim_startup_transition(&started) {
+                        let is_current = {
+                            let mut store = game_process_store().lock().unwrap();
+                            mark_fully_started_if_pid(&mut store, pid)
+                        };
+                        if is_current {
+                            let _ = app_handle.emit("game-fully-started", GamePidEvent { pid });
+                        }
+                        return;
+                    }
+                }
+                processed_lines = lines.len();
+            }
+            thread::sleep(Duration::from_millis(400));
+        }
+    });
+}
+
+fn maybe_emit_fully_started(
+    line: &str,
+    pid: u32,
+    started: &std::sync::atomic::AtomicBool,
+    app_handle: &tauri::AppHandle,
+) {
+    if !is_game_fully_started(line) || !claim_startup_transition(started) {
+        return;
+    }
+    let is_current_process = {
+        let mut store = game_process_store().lock().unwrap();
+        mark_fully_started_if_pid(&mut store, pid)
+    };
+    if is_current_process {
+        let _ = app_handle.emit("game-fully-started", GamePidEvent { pid });
+    }
 }
 
 /// 将进程结束状态转换为可展示的退出码。
@@ -89,6 +126,9 @@ struct GameExitedEvent {
     game_dir: String,
     /// True when the launcher requested kill/stop (not a spontaneous crash).
     termination_requested: bool,
+    /// ZIP file name under OpenX/logs/game-launches/ when finalize succeeded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    report_file_name: Option<String>,
 }
 
 /// 解析 Minecraft log4j 日志行，提取日志级别
@@ -345,6 +385,14 @@ pub fn run_command(
             )?;
             drop(store);
 
+            let launch_parameters = args.join("\n");
+            crate::handler::game_launch_log::begin_session(
+                pid,
+                &label,
+                &game_dir_key,
+                &launch_parameters,
+            );
+
             let _ = app_handle.emit(
                 "game-process-started",
                 GameProcessStartedEvent {
@@ -357,47 +405,50 @@ pub fn run_command(
             // 用于检测"完全启动"的共享 flag
             let fully_started_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-            // 读取 stdout 并逐行转发给前端
-            if let Some(out) = stdout {
+            // 早期版本日志极少：若进程仍在运行，超时后视为启动成功，避免 UI 卡在 JVM 启动
+            spawn_latest_log_watcher(
+                PathBuf::from(&game_directory),
+                pid,
+                app_handle.clone(),
+                fully_started_flag.clone(),
+            );
+
+            if needs_startup_complete_fallback(&minecraft_version)
+                || needs_startup_complete_fallback(&display_name)
+            {
                 let handle = app_handle.clone();
                 let flag = fully_started_flag.clone();
+                let version_for_log = minecraft_version.clone();
                 thread::spawn(move || {
-                    let reader = BufReader::new(out);
-                    for line in reader.lines() {
-                        if let Ok(line) = line {
-                            let level = parse_log_level(&line).to_string();
-                            println!("[{}] {}", level, line);
-                            let _ = handle.emit(
-                                "game-log",
-                                GameLogEvent {
-                                    pid: Some(pid),
-                                    level: level.clone(),
-                                    message: line.clone(),
-                                },
-                            );
-                            // 检测游戏是否已完全启动
-                            if is_game_fully_started(&line) && claim_startup_transition(&flag) {
-                                let is_current_process = {
-                                    let mut store = game_process_store().lock().unwrap();
-                                    mark_fully_started_if_pid(&mut store, pid)
-                                };
-                                if is_current_process {
-                                    let _ = handle.emit("game-fully-started", GamePidEvent { pid });
-                                }
-                            }
-                        }
+                    thread::sleep(Duration::from_secs(10));
+                    if !claim_startup_transition(&flag) {
+                        return;
+                    }
+                    let is_current_process = {
+                        let mut store = game_process_store().lock().unwrap();
+                        mark_fully_started_if_pid(&mut store, pid)
+                    };
+                    if is_current_process {
+                        info!(
+                            "早期版本启动超时回退：视为已启动 (pid={}, version={})",
+                            pid, version_for_log
+                        );
+                        let _ = handle.emit("game-fully-started", GamePidEvent { pid });
                     }
                 });
             }
 
-            // 读取 stderr 并逐行转发给前端（通常为错误/警告信息）
-            if let Some(err) = stderr {
+            // 读取 stdout / stderr；保留 JoinHandle，以便 wait 后收齐末尾日志再 finalize。
+            let mut reader_handles = Vec::new();
+
+            if let Some(out) = stdout {
                 let handle = app_handle.clone();
                 let flag = fully_started_flag.clone();
-                thread::spawn(move || {
-                    let reader = BufReader::new(err);
+                reader_handles.push(thread::spawn(move || {
+                    let reader = BufReader::new(out);
                     for line in reader.lines() {
                         if let Ok(line) = line {
+                            crate::handler::game_launch_log::append_line(pid, &line);
                             let level = parse_log_level(&line).to_string();
                             println!("[{}] {}", level, line);
                             let _ = handle.emit(
@@ -408,19 +459,34 @@ pub fn run_command(
                                     message: line.clone(),
                                 },
                             );
-                            // 同样在 stderr 中检测启动完成（有些启动日志走 stderr）
-                            if is_game_fully_started(&line) && claim_startup_transition(&flag) {
-                                let is_current_process = {
-                                    let mut store = game_process_store().lock().unwrap();
-                                    mark_fully_started_if_pid(&mut store, pid)
-                                };
-                                if is_current_process {
-                                    let _ = handle.emit("game-fully-started", GamePidEvent { pid });
-                                }
-                            }
+                            maybe_emit_fully_started(&line, pid, &flag, &handle);
                         }
                     }
-                });
+                }));
+            }
+
+            if let Some(err) = stderr {
+                let handle = app_handle.clone();
+                let flag = fully_started_flag.clone();
+                reader_handles.push(thread::spawn(move || {
+                    let reader = BufReader::new(err);
+                    for line in reader.lines() {
+                        if let Ok(line) = line {
+                            crate::handler::game_launch_log::append_line(pid, &line);
+                            let level = parse_log_level(&line).to_string();
+                            println!("[{}] {}", level, line);
+                            let _ = handle.emit(
+                                "game-log",
+                                GameLogEvent {
+                                    pid: Some(pid),
+                                    level: level.clone(),
+                                    message: line.clone(),
+                                },
+                            );
+                            maybe_emit_fully_started(&line, pid, &flag, &handle);
+                        }
+                    }
+                }));
             }
 
             // 在后台线程中等待进程结束，结束时向前端发送事件
@@ -435,30 +501,59 @@ pub fn run_command(
 
                 info!("游戏进程 {} 已结束，退出码: {}", pid, exit_code);
 
+                for handle in reader_handles {
+                    let _ = handle.join();
+                }
+
                 // 仅清除此等待线程对应的进程。旧线程不能清除或上报新进程。
-                let (should_emit, launched_mc_version, launched_game_dir, termination_requested) =
-                    game_process_store()
-                        .lock()
-                        .map(|mut store| {
-                            let snapshot = store.get(&pid).map(|gp| {
-                                (
-                                    gp.minecraft_version.clone(),
-                                    gp.game_dir.clone(),
-                                    gp.termination_requested,
-                                )
-                            });
-                            let mc = snapshot
-                                .as_ref()
-                                .map(|s| s.0.clone())
-                                .unwrap_or_default();
-                            let gd = snapshot
-                                .as_ref()
-                                .map(|s| s.1.clone())
-                                .unwrap_or_default();
-                            let term = snapshot.map(|s| s.2).unwrap_or(false);
-                            (clear_process_if_pid(&mut store, pid), mc, gd, term)
-                        })
-                        .unwrap_or((false, String::new(), String::new(), false));
+                let (
+                    should_emit,
+                    launched_mc_version,
+                    launched_game_dir,
+                    termination_requested,
+                    fully_started,
+                ) = game_process_store()
+                    .lock()
+                    .map(|mut store| {
+                        let snapshot = store.get(&pid).map(|gp| {
+                            (
+                                gp.minecraft_version.clone(),
+                                gp.game_dir.clone(),
+                                gp.termination_requested,
+                                gp.fully_started,
+                            )
+                        });
+                        let mc = snapshot
+                            .as_ref()
+                            .map(|s| s.0.clone())
+                            .unwrap_or_default();
+                        let gd = snapshot
+                            .as_ref()
+                            .map(|s| s.1.clone())
+                            .unwrap_or_default();
+                        let term = snapshot.as_ref().map(|s| s.2).unwrap_or(false);
+                        let started = snapshot.map(|s| s.3).unwrap_or(false);
+                        (clear_process_if_pid(&mut store, pid), mc, gd, term, started)
+                    })
+                    .unwrap_or((false, String::new(), String::new(), false, false));
+
+                let report_file_name =
+                    match crate::handler::game_launch_log::finalize_session(
+                        pid,
+                        exit_code,
+                        termination_requested,
+                        fully_started,
+                    ) {
+                        Ok(path) => Path::new(&path)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|s| s.to_string()),
+                        Err(e) => {
+                            warn!("写入游戏启动日志 ZIP 失败 (PID {}): {}", pid, e);
+                            None
+                        }
+                    };
+
                 if should_emit {
                     if exit_code == 0 && !launched_mc_version.is_empty() {
                         crate::handler::mod_updates::on_successful_game_exit(
@@ -473,6 +568,7 @@ pub fn run_command(
                             exit_code,
                             game_dir: launched_game_dir,
                             termination_requested,
+                            report_file_name,
                         },
                     );
                 }

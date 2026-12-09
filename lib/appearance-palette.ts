@@ -4,11 +4,6 @@ export type ThemeColor = "default" | string;
 export type ThemeMode = "light" | "dark" | "system";
 
 export const APPEARANCE_SETTINGS_STORAGE_KEY = "openxlauncher:settings:v4";
-export const APPEARANCE_LEGACY_STORAGE_KEYS = [
-  "openxlauncher:settings:v3",
-  "rtlauncher:settings:v4",
-  "rtlauncher:settings:v3",
-] as const;
 
 export type AppearancePalette = {
   background: string;

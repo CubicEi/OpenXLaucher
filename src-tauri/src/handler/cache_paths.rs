@@ -63,7 +63,7 @@ fn cache_base_dir() -> Result<PathBuf, String> {
     }
     #[cfg(target_os = "macos")]
     {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         let home = std::env::var("HOME").map_err(|e| e.to_string())?;
         return Ok(PathBuf::from(home).join("Library/Application Support/OpenXLauncher"));
     }

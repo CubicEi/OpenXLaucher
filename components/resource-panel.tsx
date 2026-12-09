@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { fadeSlideUp, staggerContainer, staggerItem } from "@/lib/motion";
+import { fadeSlideUp, staggerItem } from "@/lib/motion";
 import { useI18n } from "@/components/i18n/use-i18n";
 
 /**
@@ -361,7 +361,7 @@ export default function ResourcePanel({
       );
     }
     return (
-      <motion.div variants={staggerContainer} initial="initial" animate="animate" className="space-y-1">
+      <motion.div initial="initial" animate="animate" className="space-y-1">
         {files.map((file) => {
           const info = modInfoMap?.get(file.name);
           const update = side === "left" ? modUpdates?.get(file.name) : undefined;

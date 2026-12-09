@@ -1,8 +1,11 @@
 pub mod cache_paths;
+pub mod custom_home;
+pub mod homepage_value;
 pub mod custom_download;
 pub mod runtime_dependencies;
 pub mod runtime_log;
 pub mod launch_trace_log;
+pub mod game_launch_log;
 pub mod auth_trace_log;
 pub mod config;
 pub mod game_dir;
@@ -30,8 +33,6 @@ pub mod mod_platform_probe;
 pub mod mod_update_locks;
 pub mod mod_updates;
 pub mod resource_kind_resolve;
-#[allow(dead_code)]
-pub mod modpack_builder;
 #[allow(non_snake_case)]
 pub mod modpack_installer_handler;
 #[allow(dead_code, non_snake_case)]

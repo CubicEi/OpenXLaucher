@@ -505,7 +505,7 @@ fn startup_minecraft_paths() -> Vec<String> {
 
     #[cfg(target_os = "macos")]
     let config_file = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         std::path::PathBuf::from(format!(
             "{}/Library/Application Support/OpenXLauncher/config",

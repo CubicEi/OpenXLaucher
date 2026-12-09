@@ -14,12 +14,12 @@ import {
   type HomeMode,
   type ThemeColor,
   type BackgroundConfig,
+  DEFAULT_SETTINGS,
   persistLauncherBackground,
 } from "@/components/settings/settings-provider";
 import {
   backgroundHasImageFlag,
   draftBackgroundDiffersFromSaved,
-  getSessionBackground,
   savedBackgroundNeedsRestart,
 } from "@/lib/appearance-background-session";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { ImagePlus, RotateCcw, Palette, Type, X, Layout } from "lucide-react";
+import { FolderOpen, ImagePlus, RotateCcw, Palette, Type, X, Layout, RefreshCw } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/i18n/use-i18n";
@@ -36,6 +36,14 @@ import { ThemeColorPickerDialog } from "@/components/settings/theme-color-picker
 import { useDownloadManager } from "@/components/download/download-provider";
 import { getSessionThemeColor } from "@/lib/appearance-palette";
 import { themeColorToHex } from "@/lib/theme-color-utils";
+import { Input } from "@/components/ui/input";
+import type { CustomHomeSettings, CustomHomeSource } from "@/components/settings/settings-provider";
+import {
+  customHomeDefaultLocalPath,
+  customHomeFetchRemote,
+  customHomeReadLocal,
+} from "@/lib/custom-home/api";
+import { useCornerNotice } from "@/components/global/corner-notice";
 
 // ============================================================
 // 主题模式（浅色 / 深色 / 跟随系统）
@@ -161,9 +169,9 @@ function SessionAppearanceRow({
   }, [savedBackground]);
 
   const previewColor = themeColorToHex(themeDraft);
-  const sessionBgUrl = getSessionBackground().imageObjectUrl;
-  const previewImageUrl = backgroundDraft.imageObjectUrl ?? sessionBgUrl;
-  const hasImage = backgroundHasImageFlag(backgroundDraft) || !!sessionBgUrl;
+  // 预览只看草稿：移除后不再回退到会话背景，否则会卡住无法立刻选新图
+  const previewImageUrl = backgroundDraft.imageObjectUrl;
+  const hasImage = backgroundHasImageFlag(backgroundDraft);
   const themeDirty = themeDraft !== savedThemeColor;
   const backgroundDirty = draftBackgroundDiffersFromSaved(backgroundDraft, savedBackground);
   const canApply = (themeDirty || backgroundDirty) && !restarting;
@@ -468,6 +476,178 @@ function HomeModeRow({
 }
 
 // ============================================================
+// 自定义主页（none / local / remote）
+// ============================================================
+function CustomHomeRow({
+  value,
+  onChange,
+}: {
+  value: CustomHomeSettings;
+  onChange: (next: CustomHomeSettings) => void;
+}) {
+  const { t } = useI18n();
+  const { pushNotice } = useCornerNotice();
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    if (value.source !== "local") return;
+    if (value.localPath && value.localPath !== "OpenX/Custom.xaml") return;
+    let cancelled = false;
+    void customHomeDefaultLocalPath().then((path) => {
+      if (cancelled || !path) return;
+      if (value.localPath === path) return;
+      onChange({ ...value, localPath: path });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Only seed default absolute path once when placeholder remains.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value.source]);
+
+  const sourceLabel = (source: CustomHomeSource) => {
+    switch (source) {
+      case "none":
+        return t("settings.appearance.customHomeSourceNone");
+      case "local":
+        return t("settings.appearance.customHomeSourceLocal");
+      case "remote":
+        return t("settings.appearance.customHomeSourceRemote");
+    }
+  };
+
+  const pickLocalXaml = async () => {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const res = await open({
+        title: t("settings.appearance.customHomePickFile"),
+        multiple: false,
+        filters: [{ name: "XAML", extensions: ["xaml"] }],
+      });
+      if (res && typeof res === "string") {
+        onChange({ ...value, source: "local", localPath: res });
+      }
+    } catch (e) {
+      pushNotice({
+        message: `${t("settings.appearance.customHomePickFailed")}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+        variant: "error",
+      });
+    }
+  };
+
+  const refreshHome = async () => {
+    setTesting(true);
+    try {
+      if (value.source === "local") {
+        const path = value.localPath.trim();
+        if (!path) throw new Error(t("settings.appearance.customHomePathEmpty"));
+        await customHomeReadLocal(path);
+      } else if (value.source === "remote") {
+        const url = value.remoteUrl.trim();
+        if (!url) throw new Error(t("settings.appearance.customHomeUrlEmpty"));
+        await customHomeFetchRemote(url, true);
+      } else {
+        pushNotice({
+          message: t("settings.appearance.customHomeRefreshNewsHint"),
+          variant: "info",
+        });
+        return;
+      }
+      pushNotice({
+        message: t("settings.appearance.customHomeRefreshOk"),
+        variant: "success",
+      });
+    } catch (e) {
+      pushNotice({
+        message: `${t("settings.appearance.customHomeRefreshFailed")}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+        variant: "error",
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="font-medium text-sm">
+          {t("settings.appearance.customHome")}
+        </Label>
+        <span className="text-xs text-muted-foreground">{sourceLabel(value.source)}</span>
+      </div>
+
+      <Select
+        value={value.source}
+        onValueChange={(next) =>
+          onChange({ ...value, source: next as CustomHomeSource })
+        }
+      >
+        <SelectTrigger className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">{t("settings.appearance.customHomeSourceNone")}</SelectItem>
+          <SelectItem value="local">{t("settings.appearance.customHomeSourceLocal")}</SelectItem>
+          <SelectItem value="remote">{t("settings.appearance.customHomeSourceRemote")}</SelectItem>
+        </SelectContent>
+      </Select>
+
+      <p className="text-xs text-muted-foreground">
+        {t("settings.appearance.customHomeHint")}
+      </p>
+
+      {value.source === "local" && (
+        <div className="flex gap-2">
+          <Input
+            value={value.localPath}
+            onChange={(e) => onChange({ ...value, localPath: e.target.value })}
+            placeholder="OpenX/Custom.xaml"
+            className="font-mono text-xs"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 shrink-0 gap-1.5"
+            onClick={() => void pickLocalXaml()}
+          >
+            <FolderOpen className="size-3.5" />
+            {t("settings.appearance.customHomeBrowse")}
+          </Button>
+        </div>
+      )}
+
+      {value.source === "remote" && (
+        <Input
+          value={value.remoteUrl}
+          onChange={(e) => onChange({ ...value, remoteUrl: e.target.value })}
+          placeholder="https://example.com/Custom.xaml"
+          className="font-mono text-xs"
+        />
+      )}
+
+      {value.source !== "none" && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1.5"
+          disabled={testing}
+          onClick={() => void refreshHome()}
+        >
+          <RefreshCw className={cn("size-3.5", testing && "animate-spin")} />
+          {t("settings.appearance.customHomeRefresh")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
 // 主组件
 // ============================================================
 export function AppearanceSection() {
@@ -521,6 +701,13 @@ export function AppearanceSection() {
         <HomeModeRow
           value={appearance.homeMode}
           onChange={(v) => update("appearance", { homeMode: v })}
+        />
+
+        <div className="h-px bg-border" />
+
+        <CustomHomeRow
+          value={appearance.customHome ?? DEFAULT_SETTINGS.appearance.customHome}
+          onChange={(customHome) => update("appearance", { customHome })}
         />
 
         <div className="h-px bg-border" />

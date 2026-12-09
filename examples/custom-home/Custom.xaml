@@ -1,0 +1,92 @@
+<!--
+  OpenXLauncher example Custom.xaml (PCL-compatible subset).
+  Place at OpenX/Custom.xaml or point Appearance → Custom homepage → Local file here.
+-->
+<StackPanel Margin="0,0,0,12">
+  <local:MyHint Theme="Blue" Text="OpenX 自定义主页示例 · PCL 版本标记：{pcl_version}" />
+
+  <local:MyCard Title="欢迎" CanSwap="True" IsSwapped="False" Margin="0,12,0,0">
+    <StackPanel Margin="16,8,16,12">
+      <TextBlock Text="你好，{user}！今日 {date} {time}" Margin="0,0,0,8" />
+      <TextBlock Text="游戏目录：{path}" FontSize="12" Foreground="{DynamicResource ColorBrush2}" />
+      <TextBlock Text="变量 demo = {variable:demo:（未设置）}" Margin="0,8,0,0" />
+      <local:MyImage Height="36" Margin="0,12,0,0"
+        Source="pack://application:,,,/images/Blocks/CommandBlock.png"
+        FallbackSource="https://assets.mcasset.cloudflare.com/1.20.4/assets/minecraft/textures/block/command_block_front.png" />
+    </StackPanel>
+  </local:MyCard>
+
+  <local:MyCard Title="快捷操作" Margin="0,12,0,0">
+    <StackPanel Margin="12,8,12,12">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <local:MyButton Grid.Column="0" Margin="0,0,6,0" Height="34" ColorType="Highlight"
+          Text="打开 Wiki"
+          EventType="打开网页"
+          EventData="https://zh.minecraft.wiki/" />
+        <local:MyButton Grid.Column="1" Margin="6,0,0,0" Height="34"
+          Text="启动当前版本"
+          EventType="启动游戏"
+          EventData="\current" />
+      </Grid>
+
+      <local:MyListItem Margin="0,10,0,0"
+        Logo="pack://application:,,,/images/Blocks/Grass.png"
+        Title="官方网站"
+        Info="minecraft.net"
+        Type="Clickable"
+        EventType="打开网页"
+        EventData="https://www.minecraft.net" />
+
+      <local:MyListItem Margin="0,4,0,0"
+        Logo="pack://application:,,,/images/Blocks/Bookshelf.png"
+        Title="打开独立页面示例"
+        Info="隐藏左侧栏，全宽显示帮助 XAML"
+        Type="Clickable"
+        EventType="打开帮助"
+        EventData="https://mcnews.meloong.com/VersionArchiveList.json" />
+
+      <local:MyListItem Margin="0,4,0,0"
+        Logo="pack://application:,,,/images/Blocks/Anvil.png"
+        Title="仅展示项"
+        Info="Type 未设为 Clickable 时不可点" />
+
+      <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+        <local:MyButton Margin="0,0,8,0" Height="34" Text="写入变量 demo"
+          EventType="修改变量"
+          EventData="demo|hello_openx" />
+        <local:MyButton Margin="0,0,8,0" Height="34" Text="刷新主页"
+          EventType="刷新主页" />
+        <local:MyButton Height="34" Text="内存优化"
+          EventType="内存优化" />
+      </StackPanel>
+
+      <local:MyIconTextButton Margin="0,12,0,0" Height="34" ColorType="Highlight"
+        Text="SVG 图标按钮"
+        EventType="弹出提示"
+        EventData="图标按钮可用|Green"
+        LogoScale="1"
+        Logo="M510 959c-51-31-40-86-74-120-61-63-168-66-231-138C-5 457 196 3 593 70c231 39 407 363 250 592-67 98-198 106-277 213-23 23-11 81-55 83z" />
+
+      <local:MyHint Theme="Yellow" Margin="0,12,0,0"
+        Text="「执行命令」会弹出确认框；「下载文件」走启动器自定义下载任务。" />
+
+      <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+        <local:MyButton Margin="0,0,8,0" Height="34" ColorType="Red"
+          Text="执行命令（需确认）"
+          EventType="执行命令"
+          EventData="notepad" />
+        <local:MyButton Height="34"
+          Text="下载示例文件"
+          EventType="下载文件"
+          EventData="https://launchercontent.mojang.com/v2/news.json|news.json" />
+      </StackPanel>
+    </StackPanel>
+  </local:MyCard>
+
+  <local:MyHint Theme="Red" Margin="0,12,0,0"
+    Text="未知控件（如 GroupBox）会被软跳过，不影响其余内容渲染。" />
+</StackPanel>

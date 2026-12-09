@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub fn config_dir() -> String {
     #[cfg(target_os = "macos")]
     let dir = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
         format!("{}/Library/Application Support/OpenXLauncher/config", home)
     };
@@ -28,7 +28,7 @@ pub fn config_dir() -> String {
 
     #[cfg(target_os = "linux")]
     let dir = {
-        crate::app_paths::migrate_portable_layout();
+        crate::app_paths::ensure_portable_dirs();
         crate::app_paths::linux_config_dir()
             .to_string_lossy()
             .into_owned()

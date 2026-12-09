@@ -402,6 +402,17 @@ a[href],
   scrollbar-width: none;
 }
 
+/* 首页双页纵向 scroll-snap：mandatory + 子项 snap-always，减少停在两页中间 */
+.home-page-snap {
+  scroll-snap-type: y mandatory;
+  scroll-padding-block: 0;
+  overscroll-behavior-y: contain;
+}
+
+.home-page-snap > .snap-start {
+  scroll-snap-stop: always;
+}
+
 /* ============================================================
    滑块 range 样式补充（与主题色 accent-primary 一致）
    ============================================================ */

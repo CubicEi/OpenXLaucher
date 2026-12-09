@@ -31,6 +31,13 @@ use downloader::download_runtime_config::{
     set_download_worker_config,
 };
 use handler::custom_download::{cancel_custom_download, start_custom_download};
+use handler::custom_home::{
+    custom_home_default_local_path, custom_home_fetch_help, custom_home_fetch_remote,
+    custom_home_read_local, minecraft_news_fetch,
+};
+use handler::homepage_value::{
+    homepage_value_delete, homepage_value_get, homepage_value_get_all, homepage_value_set,
+};
 use downloader::dwPatch::{cancel_download, download_patcher};
 use downloader::version_install::{
     cancel_version_install_session, check_java_for_mc_version, list_active_download_tasks,
@@ -86,10 +93,6 @@ use handler::mod_updates::{
     check_mods_updates, check_resource_updates, list_mod_remote_versions,
     list_resource_remote_versions, update_mod, update_mods, update_resource, update_resources,
 };
-use handler::modpack_builder::{
-    delete_modpack_instance, export_modpack_instance, get_modpack_dir, list_modpack_instances,
-    load_modpack_instance, rename_modpack_instance, save_modpack_instance,
-};
 use handler::modpack_installer_handler::{
     cancel_modpack_install, delete_cached_modpack_cmd, delete_version_dir_cmd,
     detect_modpack_format_cmd, install_modpack_from_zip_cmd, list_cached_modpacks_cmd,
@@ -122,6 +125,12 @@ use handler::diagnostics::{
     auto_download_all_missing_dependencies, search_missing_dependency,
     auto_download_with_dependencies, analyze_loader_logs, deep_analyze_with_api,
     export_launch_report, check_mod_installed,
+};
+use handler::game_launch_log::{
+    clear_game_launch_logs, delete_game_launch_report, export_game_launch_report,
+    find_latest_game_launch_report_for_pid, get_game_launch_report, get_game_log_settings,
+    get_latest_game_launch_report, list_game_launch_reports, prune_game_launch_logs,
+    set_game_log_settings,
 };
 use handler::mod_links::{get_modrinth_required_dependencies, get_curseforge_required_dependencies};
 use multiplayer::{
@@ -257,6 +266,15 @@ pub fn run() {
             get_system_memory,
             optimize_memory_usage,
             open_external,
+            custom_home_read_local,
+            custom_home_default_local_path,
+            custom_home_fetch_remote,
+            custom_home_fetch_help,
+            minecraft_news_fetch,
+            homepage_value_get,
+            homepage_value_get_all,
+            homepage_value_set,
+            homepage_value_delete,
             check_runtime_dependencies,
             write_runtime_log,
             read_file_base64,
@@ -331,13 +349,6 @@ pub fn run() {
             set_custom_download_directory,
             start_custom_download,
             cancel_custom_download,
-            get_modpack_dir,
-            save_modpack_instance,
-            list_modpack_instances,
-            load_modpack_instance,
-            delete_modpack_instance,
-            rename_modpack_instance,
-            export_modpack_instance,
             detect_modpack_format_cmd,
             install_modpack_from_zip_cmd,
             cancel_modpack_install,
@@ -377,6 +388,15 @@ pub fn run() {
             search_english_resources,
             download_mcschematic_file,
             export_launch_report,
+            get_game_log_settings,
+            set_game_log_settings,
+            list_game_launch_reports,
+            get_game_launch_report,
+            get_latest_game_launch_report,
+            find_latest_game_launch_report_for_pid,
+            export_game_launch_report,
+            delete_game_launch_report,
+            clear_game_launch_logs,
             get_modrinth_required_dependencies,
             get_curseforge_required_dependencies,
             get_update_status,
@@ -425,6 +445,7 @@ pub fn run() {
 
             system_proxy::reapply_system_proxy_from_preferences();
             app_paths::ensure_portable_dirs();
+            prune_game_launch_logs();
             rotate_launcher_log_on_startup();
             if let Err(error) = updater::identity::ensure_portable_self_hash() {
                 eprintln!("[identity] {}", error);

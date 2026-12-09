@@ -22,7 +22,6 @@ import {
   Terminal,
   Trash2,
   Maximize2,
-  Download,
   Copy,
   Search,
   Square,
@@ -325,20 +324,6 @@ export function LaunchConsole() {
     navigator.clipboard.writeText(allText).catch(() => {});
   }, [logs]);
 
-  const handleExport = useCallback(() => {
-    const content = logs
-      .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
-      .join("\n");
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    a.download = `minecraft-exported-logs-${timestamp}.log`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [logs]);
-
   const handleClear = useCallback(() => {
     clearLogs();
     setSelectedIds(new Set());
@@ -381,16 +366,6 @@ export function LaunchConsole() {
           >
             <Copy className={cn("size-3", !compact && "mr-1")} />
             {!compact && t("launch.log.copyAll")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={compact ? "h-6 w-6 p-0" : "h-7 text-xs"}
-            onClick={handleExport}
-            title={t("launch.log.export")}
-          >
-            <Download className={cn("size-3", !compact && "mr-1")} />
-            {!compact && t("launch.log.export")}
           </Button>
           <Button
             variant="ghost"

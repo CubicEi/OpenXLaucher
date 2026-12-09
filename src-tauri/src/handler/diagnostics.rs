@@ -1665,16 +1665,28 @@ pub async fn export_launch_report(
     account_type: String,
     report_json: String,
     console_logs: String,
+    dest_path: Option<String>,
 ) -> Result<String, String> {
     let mc_path = PathBuf::from(&minecraft_path);
-
-    let export_dir = mc_path.join("crash-reports");
-    std::fs::create_dir_all(&export_dir).map_err(|e| format!("创建导出目录失败: {}", e))?;
 
     let timestamp = format_timestamp();
     let safe_version = version_name.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
     let zip_filename = format!("launch_report_{}_{}.zip", safe_version, timestamp);
-    let zip_path = export_dir.join(&zip_filename);
+    let zip_path = if let Some(dest) = dest_path
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建导出目录失败: {}", e))?;
+        }
+        dest
+    } else {
+        let export_dir = mc_path.join("crash-reports");
+        std::fs::create_dir_all(&export_dir).map_err(|e| format!("创建导出目录失败: {}", e))?;
+        export_dir.join(&zip_filename)
+    };
 
     let file = std::fs::File::create(&zip_path).map_err(|e| format!("创建zip文件失败: {}", e))?;
     let mut zip = ZipWriter::new(file);

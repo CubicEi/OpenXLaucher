@@ -52,8 +52,7 @@ pub struct ThemePermissions {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeEngines {
-    /// App version requirement. Accepts legacy `rtlauncher` / `OpenXLauncher` keys.
-    #[serde(alias = "rtlauncher", alias = "OpenXLauncher")]
+    #[serde(alias = "OpenXLauncher")]
     pub openxlauncher: String,
     pub theme_api: String,
 }

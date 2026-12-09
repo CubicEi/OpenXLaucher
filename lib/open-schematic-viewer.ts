@@ -82,22 +82,6 @@ export async function openSchematicViewer(
   router.push(`${SCHEMATIC_VIEWER_ROUTE}?${params.toString()}`);
 }
 
-/** Legacy sessionStorage handoff (kept for compatibility). */
-export async function openSchematicViewerViaSession(
-  router: AppRouterInstance,
-  file: SchematicFileRef,
-  absPath: string,
-  ctx?: Pick<OpenSchematicViewerContext, "source">,
-): Promise<void> {
-  const b64 = await invoke<string>("read_file_base64", { path: absPath });
-  const key = `schematic_viewer:${Date.now()}`;
-  sessionStorage.setItem(key, JSON.stringify({ name: file.name, b64, path: absPath }));
-  const params = new URLSearchParams();
-  params.set("k", key);
-  if (ctx?.source) params.set("from", ctx.source);
-  router.push(`${SCHEMATIC_VIEWER_ROUTE}?${params.toString()}`);
-}
-
 export function schematicViewerBackRoute(from: string | null | undefined): string {
   if (from === "instance-settings") return "/instance-settings/schematics";
   return "/game-settings/schematics";

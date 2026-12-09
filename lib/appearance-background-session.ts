@@ -172,5 +172,16 @@ export function draftBackgroundDiffersFromSaved(
   if (draftHas !== savedHas) return true;
   if (Math.abs(draft.opacity - saved.opacity) > 0.005) return true;
   if (Math.round(draft.blur) !== Math.round(saved.blur)) return true;
+  // 有图 → 有图时也要识别「换了一张」：移除后再上传、或直接替换
+  if (draftHas && savedHas) {
+    if (draft.imageBlob && draft.imageBlob !== saved.imageBlob) return true;
+    if (
+      draft.imageObjectUrl &&
+      saved.imageObjectUrl &&
+      draft.imageObjectUrl !== saved.imageObjectUrl
+    ) {
+      return true;
+    }
+  }
   return false;
 }

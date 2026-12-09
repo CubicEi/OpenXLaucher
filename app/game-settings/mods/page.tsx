@@ -25,6 +25,8 @@ import { useI18n } from "@/components/i18n/use-i18n";
 import { ModRemoteVersionsSection } from "@/components/mods/mod-remote-versions-section";
 import { ModCoverImage } from "@/components/mods/mod-cover-image";
 import { useInstanceResourceUpdates } from "@/hooks/use-instance-resource-updates";
+import { useLaunchContext } from "@/components/launch/launch-provider";
+import { hasUsableModLoader } from "@/hooks/use-instance-path";
 import {
   buildModAbsolutePath,
   openModDownloadDetail,
@@ -389,6 +391,7 @@ export default function ModsPage() {
 function ModsPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { config: launcherConfig } = useLaunchContext();
   const { panel, loadingState, extra } = useResourcePage(MODS_CONFIG);
   const [view, setView] = useState<"list" | "detail">("list");
   const [selectedDetail, setSelectedDetail] = useState<{
@@ -449,6 +452,18 @@ function ModsPageContent() {
       <ResourcePageFallback
         title="pageFactory.gameDirectoryIsNotConfigured"
         subtitle="pageFactory.configureTheMinecraftGameDirectoryOnTheLaunchPage"
+      />
+    );
+  }
+
+  if (
+    Boolean(launcherConfig.versionName?.trim()) &&
+    !hasUsableModLoader(extra.modLoader)
+  ) {
+    return (
+      <ResourcePageFallback
+        title="pageFactory.noModLoaderInstalled"
+        subtitle="pageFactory.noModLoaderInstalledHint"
       />
     );
   }

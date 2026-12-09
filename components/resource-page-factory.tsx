@@ -5,7 +5,12 @@ import { motion } from "framer-motion";
 import { Package, Loader2 } from "lucide-react";
 import ResourcePanel from "@/components/resource-panel";
 import { CACHE_LIBRARY_ICON_BG, CacheLibraryIcon } from "@/components/resource/cache-library-icon";
-import { useInstancePath, getMcVersion, getModLoader } from "@/hooks/use-instance-path";
+import {
+  useInstancePath,
+  getMcVersion,
+  getModLoader,
+  hasUsableModLoader,
+} from "@/hooks/use-instance-path";
 import { useResourceManager } from "@/hooks/use-resource-manager";
 import { useLaunchContext } from "@/components/launch/launch-provider";
 import { fadeSlideUp } from "@/lib/motion";
@@ -273,6 +278,19 @@ export function createResourcePage(config: ResourcePageConfig): React.FC {
               : t("pageFactory.configureTheMinecraftGameDirectoryOnTheLaunchPage")}
           </p>
         </motion.div>
+      );
+    }
+
+    const hasSelectedVersion =
+      versionSource === "instance"
+        ? Boolean(selectedInstance)
+        : Boolean(launcherConfig.versionName?.trim());
+    if (needsModLoader && hasSelectedVersion && !hasUsableModLoader(modLoader)) {
+      return (
+        <ResourcePageFallback
+          title="pageFactory.noModLoaderInstalled"
+          subtitle="pageFactory.noModLoaderInstalledHint"
+        />
       );
     }
 
