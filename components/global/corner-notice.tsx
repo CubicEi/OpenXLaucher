@@ -15,7 +15,32 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CheckCircle2, Loader2, X } from "lucide-react";
 
-/** 启动器统一右下角通知（顶层 portal，切换页面不丢失）。 */
+/** 独立浮层挂载点：不参与 body flex，也不受页面 transform/主题壳影响。 */
+const CORNER_NOTICE_ROOT_ID = "oxl-corner-notice-root";
+
+function ensureCornerNoticeRoot(): HTMLElement {
+  let root = document.getElementById(CORNER_NOTICE_ROOT_ID);
+  if (!root) {
+    root = document.createElement("div");
+    root.id = CORNER_NOTICE_ROOT_ID;
+    // 关键定位用内联样式锁定，避免 Tailwind 类冲突再次落入文档流。
+    Object.assign(root.style, {
+      position: "fixed",
+      inset: "0",
+      zIndex: "200",
+      pointerEvents: "none",
+      display: "block",
+      margin: "0",
+      padding: "0",
+      overflow: "visible",
+      isolation: "isolate",
+    });
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+/** 启动器统一右下角通知（独立渲染层，切换页面不丢失）。 */
 export type CornerNoticeVariant = "info" | "success" | "error";
 
 export interface CornerNoticeItem {
@@ -162,16 +187,17 @@ function CornerNoticeHost({
   notices: CornerNoticeItem[];
   dismissNotice: (id: string) => void;
 }) {
-  const [mounted, setMounted] = useState(false);
+  const [root, setRoot] = useState<HTMLElement | null>(null);
+
   useEffect(() => {
-    setMounted(true);
+    setRoot(ensureCornerNoticeRoot());
   }, []);
 
-  if (!mounted || typeof document === "undefined") return null;
+  if (!root) return null;
 
   return createPortal(
     <div
-      className="pointer-events-none fixed bottom-4 right-4 z-[200] flex flex-col items-end justify-end gap-1.5 relative"
+      className="pointer-events-none absolute bottom-4 right-4 flex flex-col items-end justify-end gap-1.5"
       aria-live="polite"
     >
       {/* 数组末尾是最新：贴底出现，旧项 layout 上移 */}
@@ -185,7 +211,7 @@ function CornerNoticeHost({
         ))}
       </AnimatePresence>
     </div>,
-    document.body
+    root
   );
 }
 
