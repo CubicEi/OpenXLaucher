@@ -6,11 +6,18 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { AnimatePresence, motion, type Variants } from "framer-motion";
+import {
+  AnimatePresence,
+  motion,
+  useIsPresent,
+  type Variants,
+} from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { CheckCircle2, Loader2, X } from "lucide-react";
@@ -69,10 +76,17 @@ const CornerNoticeContext = createContext<CornerNoticeContextValue | null>(null)
 
 const DEFAULT_DISMISS_MS = 5000;
 
-/** 同内容被新弹窗顶替时的 id，退出时不参与 flex 布局，避免把上方弹窗顶出空位 */
-const supersededNoticeIdsRef = { current: new Set<string>() };
+/** 堆叠项：key 每次推送都唯一，重复内容也作为新项追加到底部。 */
+interface CornerNoticeSlot {
+  key: string;
+  notice: CornerNoticeItem;
+  /** 被重复项顶替：先钉在原位脱离文档流，再像手动关闭一样淡出 */
+  replaced?: boolean;
+  /** 等待被顶替的旧项脱离文档流后再显示，避免上方通知被先顶起再落回 */
+  pending?: boolean;
+}
 
-/** 自下而上浮入；旧弹窗靠 layout 被顶上去 */
+/** 卡片自下而上浮入 */
 const cornerNoticeFloatUp: Variants = {
   initial: { opacity: 0, y: 36, scale: 0.98 },
   animate: {
@@ -81,18 +95,35 @@ const cornerNoticeFloatUp: Variants = {
     scale: 1,
     transition: { duration: 0.32, ease: [0.22, 1, 0.36, 1] },
   },
+};
+
+const cornerNoticeEase = [0.4, 0, 0.2, 1] as const;
+
+const noop = () => {};
+
+const cornerNoticeFadeOut = {
+  opacity: { duration: 0.16, ease: "easeOut" },
+  scale: { duration: 0.22, ease: cornerNoticeEase },
+} as const;
+
+/** 关闭：淡出与高度收起同时进行，上方通知随之连贯下移；被顶替时已脱离文档流，只淡出 */
+const cornerNoticeSlotVariants: Variants = {
+  present: { opacity: 1, scale: 1, height: "auto", paddingTop: 6 },
   exit: {
     opacity: 0,
-    y: 12,
-    scale: 0.98,
-    transition: { duration: 0.18, ease: "easeIn" },
+    scale: 0.97,
+    height: 0,
+    paddingTop: 0,
+    transition: {
+      ...cornerNoticeFadeOut,
+      height: { duration: 0.24, ease: cornerNoticeEase },
+      paddingTop: { duration: 0.24, ease: cornerNoticeEase },
+    },
   },
-  /** 被同内容顶替：上滑离场，不占堆叠槽位 */
-  supersededExit: {
+  replaced: {
     opacity: 0,
-    y: -28,
-    scale: 0.98,
-    transition: { duration: 0.18, ease: "easeIn" },
+    scale: 0.97,
+    transition: cornerNoticeFadeOut,
   },
 };
 
@@ -121,42 +152,88 @@ const dismissButtonClasses: Record<CornerNoticeVariant, string> = {
     "text-red-700 hover:bg-red-100 hover:text-red-900 dark:text-red-200 dark:hover:bg-red-900/50",
 };
 
-function NoticeCard({
-  notice,
+function NoticeSlot({
+  slot,
   onDismiss,
+  onReplaced,
 }: {
-  notice: CornerNoticeItem;
-  onDismiss: () => void;
+  slot: CornerNoticeSlot;
+  onDismiss: (key: string) => void;
+  onReplaced: (key: string) => void;
 }) {
-  const isSupersededExit = supersededNoticeIdsRef.current.has(notice.id);
+  const { key, notice, replaced, pending } = slot;
+  const isPresent = useIsPresent();
+  const interactive = isPresent && !replaced && !pending;
+  const ref = useRef<HTMLDivElement>(null);
+
+  // 绘制前钉住：按到容器底部的距离绝对定位（新项此时仍 display:none，不影响测量）
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!replaced || !el) return;
+    const container = el.offsetParent as HTMLElement | null;
+    const bottom = container
+      ? container.clientHeight - el.offsetTop - el.offsetHeight
+      : 0;
+    Object.assign(el.style, {
+      position: "absolute",
+      right: "0px",
+      bottom: `${bottom}px`,
+    });
+    onReplaced(key);
+  }, [replaced, key, onReplaced]);
 
   useEffect(() => {
-    if (notice.loading) return;
+    if (!interactive || notice.loading) return;
     const ms = notice.durationMs ?? DEFAULT_DISMISS_MS;
     if (ms <= 0) return;
-    const timer = window.setTimeout(onDismiss, ms);
+    const timer = window.setTimeout(() => onDismiss(key), ms);
     return () => window.clearTimeout(timer);
-  }, [notice.id, notice.loading, notice.durationMs, onDismiss]);
+  }, [interactive, key, notice.loading, notice.durationMs, onDismiss]);
 
   return (
     <motion.div
-      layout={isSupersededExit ? false : "position"}
+      ref={ref}
+      layout="position"
+      variants={cornerNoticeSlotVariants}
+      initial="present"
+      animate="present"
+      exit={replaced ? "replaced" : "exit"}
+      transition={{ layout: cornerNoticeLayoutTransition }}
+      // 有 onUpdate 时 framer-motion 不走 WAAPI；WAAPI 跑 opacity 结束后会回闪一帧 opacity:1
+      onUpdate={noop}
+      className={cn(
+        // justify-end：收起高度时卡片贴底原地淡出，不随槽位顶部下移
+        "pointer-events-none flex w-80 origin-bottom flex-col items-end justify-end",
+        pending && "hidden"
+      )}
+      inert={!interactive}
+    >
+      <NoticeCard
+        notice={notice}
+        interactive={interactive}
+        onDismiss={() => onDismiss(key)}
+      />
+    </motion.div>
+  );
+}
+
+function NoticeCard({
+  notice,
+  interactive,
+  onDismiss,
+}: {
+  notice: CornerNoticeItem;
+  interactive: boolean;
+  onDismiss: () => void;
+}) {
+  return (
+    <motion.div
       variants={cornerNoticeFloatUp}
       initial="initial"
       animate="animate"
-      exit={isSupersededExit ? "supersededExit" : "exit"}
-      transition={{ layout: cornerNoticeLayoutTransition }}
-      onAnimationComplete={(definition) => {
-        if (
-          isSupersededExit &&
-          (definition === "supersededExit" || definition === "exit")
-        ) {
-          supersededNoticeIdsRef.current.delete(notice.id);
-        }
-      }}
       className={cn(
-        "pointer-events-auto flex w-80 items-center gap-1.5 rounded-md border-2 px-2 py-1 text-xs shadow-lg",
-        isSupersededExit && "absolute right-0 bottom-0 z-10",
+        "flex w-80 items-center gap-1.5 rounded-md border-2 px-2 py-1 text-xs shadow-lg",
+        interactive ? "pointer-events-auto" : "pointer-events-none",
         variantClasses[notice.variant]
       )}
     >
@@ -181,11 +258,13 @@ function NoticeCard({
 }
 
 function CornerNoticeHost({
-  notices,
-  dismissNotice,
+  slots,
+  dismissByKey,
+  finishReplace,
 }: {
-  notices: CornerNoticeItem[];
-  dismissNotice: (id: string) => void;
+  slots: CornerNoticeSlot[];
+  dismissByKey: (key: string) => void;
+  finishReplace: (key: string) => void;
 }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
 
@@ -197,16 +276,17 @@ function CornerNoticeHost({
 
   return createPortal(
     <div
-      className="pointer-events-none absolute bottom-4 right-4 flex flex-col items-end justify-end gap-1.5"
+      className="pointer-events-none absolute bottom-4 right-4 flex flex-col items-end justify-end"
       aria-live="polite"
     >
-      {/* 数组末尾是最新：贴底出现，旧项 layout 上移 */}
-      <AnimatePresence initial={false} mode="popLayout">
-        {notices.map((notice) => (
-          <NoticeCard
-            key={notice.id}
-            notice={notice}
-            onDismiss={() => dismissNotice(notice.id)}
+      {/* 数组末尾是最新：总是贴底出现，旧项 layout 上移 */}
+      <AnimatePresence initial={false}>
+        {slots.map((slot) => (
+          <NoticeSlot
+            key={slot.key}
+            slot={slot}
+            onDismiss={dismissByKey}
+            onReplaced={finishReplace}
           />
         ))}
       </AnimatePresence>
@@ -220,18 +300,29 @@ export function CornerNoticeProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [notices, setNotices] = useState<CornerNoticeItem[]>([]);
+  const [slots, setSlots] = useState<CornerNoticeSlot[]>([]);
   const idPrefix = useId();
   const idCounterRef = useRef(0);
-
   const dismissNotice = useCallback((id: string) => {
-    setNotices((prev) => prev.filter((n) => n.id !== id));
+    setSlots((prev) => prev.filter((s) => s.notice.id !== id));
+  }, []);
+
+  const dismissByKey = useCallback((key: string) => {
+    setSlots((prev) => prev.filter((s) => s.key !== key));
+  }, []);
+
+  const finishReplace = useCallback((key: string) => {
+    setSlots((prev) => {
+      const next = prev.filter((s) => s.key !== key);
+      if (next.some((s) => s.replaced)) return next;
+      return next.map((s) => (s.pending ? { ...s, pending: false } : s));
+    });
   }, []);
 
   const pushNotice = useCallback(
     (input: PushCornerNoticeInput): string => {
-      const id =
-        input.id ?? `${idPrefix}-notice-${++idCounterRef.current}`;
+      const seq = ++idCounterRef.current;
+      const id = input.id ?? `${idPrefix}-notice-${seq}`;
       const item: CornerNoticeItem = {
         id,
         message: input.message,
@@ -239,22 +330,33 @@ export function CornerNoticeProvider({
         loading: input.loading,
         durationMs: input.durationMs,
       };
-      setNotices((prev) => {
-        // 同内容（或同 id）的旧弹窗先关掉，再显示新的，便于重新播入场动画
-        const superseded = prev.filter(
-          (n) => n.id === id || n.message === item.message
-        );
-        for (const n of superseded) {
-          supersededNoticeIdsRef.current.add(n.id);
+      setSlots((prev) => {
+        // 同内容（或同 id）的旧项被顶替淡出，新项总是追加到最下方
+        let hasReplaced = false;
+        const next: CornerNoticeSlot[] = [];
+        for (const s of prev) {
+          if (s.notice.id !== id && s.notice.message !== item.message) {
+            next.push(s);
+          } else if (!s.pending) {
+            hasReplaced = true;
+            next.push({ ...s, replaced: true });
+          }
         }
-        const next = prev.filter(
-          (n) => n.id !== id && n.message !== item.message
-        );
-        return [...next, item];
+        next.push({
+          key: `${idPrefix}-slot-${seq}`,
+          notice: item,
+          pending: hasReplaced || next.some((s) => s.pending),
+        });
+        return next;
       });
       return id;
     },
     [idPrefix]
+  );
+
+  const contextValue = useMemo(
+    () => ({ pushNotice, dismissNotice }),
+    [pushNotice, dismissNotice]
   );
 
   useEffect(() => {
@@ -272,9 +374,13 @@ export function CornerNoticeProvider({
   }, [pushNotice]);
 
   return (
-    <CornerNoticeContext.Provider value={{ pushNotice, dismissNotice }}>
+    <CornerNoticeContext.Provider value={contextValue}>
       {children}
-      <CornerNoticeHost notices={notices} dismissNotice={dismissNotice} />
+      <CornerNoticeHost
+        slots={slots}
+        dismissByKey={dismissByKey}
+        finishReplace={finishReplace}
+      />
     </CornerNoticeContext.Provider>
   );
 }
